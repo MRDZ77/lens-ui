@@ -1538,6 +1538,15 @@ export default function LensApp() {
                 <div
                   style={{ display: "flex", flexDirection: "column", gap: 5 }}
                 >
+                  <div
+                    style={{
+                      width: "100%",
+                      height: 1.5,
+                      background: "rgba(200,200,200,0.70)",
+                      borderRadius: 1,
+                      marginBottom: 6,
+                    }}
+                  />
                   <CurrencyPill
                     asset={topAsset}
                     onClick={() => setSelectingFor("top")}
@@ -1579,6 +1588,15 @@ export default function LensApp() {
                     alignItems: "flex-end",
                   }}
                 >
+                  <div
+                    style={{
+                      width: "100%",
+                      height: 1.5,
+                      background: "rgba(30,100,160,0.80)",
+                      borderRadius: 1,
+                      marginBottom: 6,
+                    }}
+                  />
                   <CurrencyPill
                     asset={bottomAsset}
                     onClick={() => setSelectingFor("bottom")}
@@ -1657,46 +1675,6 @@ export default function LensApp() {
                 >
                   fuerza relativa
                 </span>
-              </div>
-
-              <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
-                {[
-                  { color: "rgba(200,200,200,0.55)", label: topAsset.label },
-                  { color: "rgba(30,100,160,0.75)", label: bottomAsset.label },
-                ].map((item, i) => (
-                  <div
-                    key={i}
-                    style={{
-                      flex: 1,
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 6,
-                      background: "rgba(255,255,255,0.008)",
-                      border: "1px solid rgba(255,255,255,0.022)",
-                      borderRadius: 7,
-                      padding: "5px 8px",
-                    }}
-                  >
-                    <div
-                      style={{
-                        width: 16,
-                        height: 1.5,
-                        background: item.color,
-                        borderRadius: 1,
-                        flexShrink: 0,
-                      }}
-                    />
-                    <span
-                      style={{
-                        fontSize: 7.5,
-                        letterSpacing: "0.08em",
-                        color: "rgba(255,255,255,0.25)",
-                      }}
-                    >
-                      {item.label}
-                    </span>
-                  </div>
-                ))}
               </div>
             </div>
           )}
