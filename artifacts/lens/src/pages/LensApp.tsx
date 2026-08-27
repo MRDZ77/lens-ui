@@ -392,7 +392,7 @@ function TensionChart({
       alpha: number,
     ) {
       const n = d.top.length;
-      const mid = cH / 2;
+      const mid = cH * 0.4;
       const sc = cH * 1.5;
       const toX = (i: number) => (i / (n - 1)) * cW;
       const toY = (v: number) => mid - v * sc;
@@ -418,14 +418,12 @@ function TensionChart({
 
       // línea central
       ctx.save();
-      ctx.strokeStyle = "rgba(255,255,255,0.18)";
-      ctx.lineWidth = 0.6;
-      ctx.setLineDash([4, 10]);
+      ctx.strokeStyle = "rgba(255,255,255,0.10)";
+      ctx.lineWidth = 0.5;
       ctx.beginPath();
       ctx.moveTo(0, mid);
       ctx.lineTo(cW, mid);
       ctx.stroke();
-      ctx.setLineDash([]);
       ctx.restore();
 
       // TOP — opacidad dinámica (campo magnético)
@@ -1483,6 +1481,7 @@ export default function LensApp() {
               <div
                 style={{
                   flex: 1,
+                  position: "relative",
                   borderRadius: 10,
                   overflow: "hidden",
                   background: "rgba(255,255,255,0.005)",
@@ -1495,19 +1494,22 @@ export default function LensApp() {
                   bottomId={bottomAsset.id}
                   rates={rates}
                 />
-              </div>
-
-              <div style={{ textAlign: "center", marginBottom: 6 }}>
-                <span
+                <div
                   style={{
+                    position: "absolute",
+                    top: "40%",
+                    left: "50%",
+                    transform: "translate(-50%, -50%)",
                     fontSize: 7,
                     letterSpacing: "0.12em",
                     color: "rgba(255,255,255,0.12)",
                     textTransform: "uppercase",
+                    pointerEvents: "none",
+                    whiteSpace: "nowrap",
                   }}
                 >
                   asset value relation
-                </span>
+                </div>
               </div>
 
               <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
