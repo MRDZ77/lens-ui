@@ -1540,11 +1540,12 @@ export default function LensApp() {
                 >
                   <div
                     style={{
-                      width: "100%",
+                      width: "50%",
                       height: 1.5,
                       background: "rgba(200,200,200,0.70)",
                       borderRadius: 1,
-                      marginBottom: 6,
+                      margin: "0 auto 6px",
+                      display: "block",
                     }}
                   />
                   <CurrencyPill
@@ -1590,11 +1591,12 @@ export default function LensApp() {
                 >
                   <div
                     style={{
-                      width: "100%",
+                      width: "50%",
                       height: 1.5,
                       background: "rgba(30,100,160,0.80)",
                       borderRadius: 1,
-                      marginBottom: 6,
+                      margin: "0 auto 6px",
+                      display: "block",
                     }}
                   />
                   <CurrencyPill
