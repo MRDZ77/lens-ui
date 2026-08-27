@@ -560,6 +560,124 @@ function TensionChart({
   );
 }
 
+function RelativeStrengthChart({
+  topId,
+  bottomId,
+  rates,
+}: {
+  topId: string;
+  bottomId: string;
+  rates: Record<string, number>;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const dataRef = useRef<{ topBias: number; botBias: number } | null>(null);
+  const frameRef = useRef(0);
+  const animRef = useRef<number>(0);
+  const transRef = useRef<{
+    active: boolean;
+    from?: { topBias: number; botBias: number };
+    to?: { topBias: number; botBias: number };
+    alpha: number;
+  }>({ active: false, alpha: 0 });
+
+  useEffect(() => {
+    const next = computeParams(topId, bottomId, rates);
+    if (!dataRef.current) {
+      dataRef.current = next;
+      return;
+    }
+
+    const from = dataRef.current;
+    transRef.current = { active: true, from, to: next, alpha: 0 };
+    const start = performance.now();
+
+    function fade(now: number) {
+      const t = Math.min((now - start) / 800, 1);
+      const ease = t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
+      transRef.current.alpha = ease;
+      if (t < 1) {
+        requestAnimationFrame(fade);
+      } else {
+        dataRef.current = next;
+        transRef.current = { active: false, alpha: 0 };
+      }
+    }
+
+    requestAnimationFrame(fade);
+  }, [topId, bottomId, rates]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d")!;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = canvas.offsetWidth * dpr;
+    canvas.height = canvas.offsetHeight * dpr;
+    ctx.scale(dpr, dpr);
+    if (!dataRef.current) dataRef.current = computeParams(topId, bottomId, rates);
+
+    function drawLine(
+      context: CanvasRenderingContext2D,
+      cW: number,
+      cH: number,
+      data: { topBias: number; botBias: number },
+      alpha: number,
+    ) {
+      const center = cH / 2;
+      const scale = cH * 1.5;
+      const relativeBias = (Math.abs(data.botBias) - Math.abs(data.topBias)) / 2;
+      const animatedDrift = Math.sin(frameRef.current * 0.035) * cH * 0.008;
+      const y = center - relativeBias * scale + animatedDrift;
+      const pulse = (Math.sin(frameRef.current * 0.07) + 1) / 2;
+
+      context.globalAlpha = alpha;
+      context.beginPath();
+      context.moveTo(0, y);
+      context.lineTo(cW, y);
+      context.strokeStyle = `rgba(200,200,200,${0.35 + pulse * 0.25})`;
+      context.lineWidth = 1.5;
+      context.lineJoin = "round";
+      context.stroke();
+      context.globalAlpha = 1;
+    }
+
+    function tick() {
+      frameRef.current++;
+      const c = canvasRef.current;
+      if (!c) return;
+      const cW = c.width / dpr;
+      const cH = c.height / dpr;
+      ctx.clearRect(0, 0, cW, cH);
+
+      if (transRef.current.active && transRef.current.from && transRef.current.to) {
+        const from = transRef.current.from;
+        const to = transRef.current.to;
+        const alpha = transRef.current.alpha;
+        drawLine(ctx, cW, cH, from, 1 - alpha);
+        drawLine(ctx, cW, cH, to, alpha);
+      } else if (dataRef.current) {
+        drawLine(ctx, cW, cH, dataRef.current, 1);
+      }
+
+      animRef.current = requestAnimationFrame(tick);
+    }
+
+    tick();
+    return () => cancelAnimationFrame(animRef.current);
+  }, [topId, bottomId, rates]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      style={{
+        width: "100%",
+        height: "100%",
+        display: "block",
+      }}
+    />
+  );
+}
+
 // ─── Asset icon ───────────────────────────────────────────────────────────────
 function AssetIcon({ asset, size = 18 }: { asset: any; size?: number }) {
   if (!asset) return null;
@@ -1481,6 +1599,7 @@ export default function LensApp() {
               <div
                 style={{
                   flex: 1,
+                  minHeight: 0,
                   position: "relative",
                   borderRadius: 10,
                   overflow: "hidden",
@@ -1494,22 +1613,50 @@ export default function LensApp() {
                   bottomId={bottomAsset.id}
                   rates={rates}
                 />
-                <div
+              </div>
+
+              <div style={{ textAlign: "center", marginBottom: 6 }}>
+                <span
                   style={{
-                    position: "absolute",
-                    top: "40%",
-                    left: "50%",
-                    transform: "translate(-50%, -50%)",
                     fontSize: 7,
                     letterSpacing: "0.12em",
                     color: "rgba(255,255,255,0.12)",
                     textTransform: "uppercase",
-                    pointerEvents: "none",
-                    whiteSpace: "nowrap",
                   }}
                 >
                   asset value relation
-                </div>
+                </span>
+              </div>
+
+              <div
+                style={{
+                  flex: 1,
+                  minHeight: 0,
+                  borderRadius: 10,
+                  overflow: "hidden",
+                  background: "rgba(255,255,255,0.005)",
+                  border: "1px solid rgba(255,255,255,0.025)",
+                  marginBottom: 8,
+                }}
+              >
+                <RelativeStrengthChart
+                  topId={topAsset.id}
+                  bottomId={bottomAsset.id}
+                  rates={rates}
+                />
+              </div>
+
+              <div style={{ textAlign: "center", marginBottom: 6 }}>
+                <span
+                  style={{
+                    fontSize: 7,
+                    letterSpacing: "0.12em",
+                    color: "rgba(255,255,255,0.12)",
+                    textTransform: "uppercase",
+                  }}
+                >
+                  fuerza relativa
+                </span>
               </div>
 
               <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
