@@ -423,12 +423,14 @@ function TensionChart({
 
       // línea central
       ctx.save();
-      ctx.strokeStyle = "rgba(255,255,255,0.10)";
-      ctx.lineWidth = 0.5;
+      ctx.strokeStyle = "rgba(255,255,255,0.18)";
+      ctx.lineWidth = 0.6;
+      ctx.setLineDash([4, 10]);
       ctx.beginPath();
       ctx.moveTo(0, mid);
       ctx.lineTo(cW, mid);
       ctx.stroke();
+      ctx.setLineDash([]);
       ctx.restore();
 
       // TOP — opacidad dinámica (campo magnético)
