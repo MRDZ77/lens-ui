@@ -394,7 +394,7 @@ function TensionChart({
       alpha: number,
     ) {
       const n = d.top.length;
-      const mid = cH * 0.5;
+      const mid = cH / 2;
       const sc = cH * 0.5;
       const toX = (i: number) => (i / (n - 1)) * cW;
       const toY = (v: number) => mid - v * sc;
