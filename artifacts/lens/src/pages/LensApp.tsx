@@ -297,9 +297,9 @@ function computeParams(
   const minDisp = 0.04;
   let topBias = minDisp + (1 - shareTop) * maxDisp;
   let botBias = -(minDisp + (1 - shareBot) * maxDisp);
-  const maxB = Math.max(Math.abs(topBias), Math.abs(botBias));
-  topBias = maxB;
-  botBias = -maxB;
+  const avg = (Math.abs(topBias) + Math.abs(botBias)) / 2;
+  topBias = avg;
+  botBias = -avg;
   return {
     topBias,
     botBias,
