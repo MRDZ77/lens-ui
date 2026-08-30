@@ -295,9 +295,14 @@ function computeParams(
   const shareBot = vBot / total;
   const maxDisp = 0.2;
   const minDisp = 0.04;
+  let topBias = minDisp + (1 - shareTop) * maxDisp;
+  let botBias = -(minDisp + (1 - shareBot) * maxDisp);
+  const absDiff = Math.abs(topBias - botBias) / 2;
+  topBias = absDiff;
+  botBias = -absDiff;
   return {
-    topBias: minDisp + (1 - shareTop) * maxDisp,
-    botBias: -(minDisp + (1 - shareBot) * maxDisp),
+    topBias,
+    botBias,
     topAmp: VOLATILITY[topId] ?? 0.02,
     botAmp: VOLATILITY[botId] ?? 0.02,
   };
