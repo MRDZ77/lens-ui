@@ -297,9 +297,6 @@ function computeParams(
   const minDisp = 0.04;
   let topBias = minDisp + (1 - shareTop) * maxDisp;
   let botBias = -(minDisp + (1 - shareBot) * maxDisp);
-  const avg = (Math.abs(topBias) + Math.abs(botBias)) / 2;
-  topBias = avg;
-  botBias = -avg;
   return {
     topBias,
     botBias,
@@ -398,7 +395,7 @@ function TensionChart({
     ) {
       const n = d.top.length;
       const mid = cH / 2;
-      const sc = cH * 0.5;
+      const sc = cH * 0.9;
       const toX = (i: number) => (i / (n - 1)) * cW;
       const toY = (v: number) => mid - v * sc;
       ctx.globalAlpha = alpha;
