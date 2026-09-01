@@ -632,7 +632,15 @@ function RelativeStrengthChart({
       const volTop = VOLATILITY[topId] ?? 0.03;
       const volBot = VOLATILITY[bottomId] ?? 0.03;
       const combinedVol = (volTop + volBot) / 2;
-      const amplitude = cH * combinedVol * 3.5;
+
+      let amplitude: number;
+      if (combinedVol >= 0.06) {
+        amplitude = cH * 0.35; // HIGH
+      } else if (combinedVol >= 0.025) {
+        amplitude = cH * 0.18; // MEDIUM
+      } else {
+        amplitude = cH * 0.05; // LOW
+      }
       const frequency = 0.04;
       const pulse = (Math.sin(frameRef.current * 0.07) + 1) / 2;
 
