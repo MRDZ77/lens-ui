@@ -394,7 +394,7 @@ function TensionChart({
       alpha: number,
     ) {
       const n = d.top.length;
-      const mid = cH * 0.6;
+      const mid = cH * 0.7;
       const sc = cH * 0.9;
       const toX = (i: number) => (i / (n - 1)) * cW;
       const toY = (v: number) => mid - v * sc;
@@ -618,7 +618,8 @@ function RelativeStrengthChart({
     canvas.width = canvas.offsetWidth * dpr;
     canvas.height = canvas.offsetHeight * dpr;
     ctx.scale(dpr, dpr);
-    if (!dataRef.current) dataRef.current = computeParams(topId, bottomId, rates);
+    if (!dataRef.current)
+      dataRef.current = computeParams(topId, bottomId, rates);
 
     function drawLine(
       context: CanvasRenderingContext2D,
@@ -629,8 +630,13 @@ function RelativeStrengthChart({
     ) {
       const center = cH / 2;
       const scale = cH * 1.5;
-      const relativeBias = (Math.abs(data.botBias) - Math.abs(data.topBias)) / 2;
-      const animatedDrift = Math.sin(frameRef.current * 0.035) * cH * 0.008;
+      const relativeBias =
+        (Math.abs(data.botBias) - Math.abs(data.topBias)) / 2;
+      const volTop = VOLATILITY[topId] ?? 0.03;
+      const volBot = VOLATILITY[bottomId] ?? 0.03;
+      const combinedVol = (volTop + volBot) / 2;
+      const animatedDrift =
+        Math.sin(frameRef.current * 0.035) * cH * combinedVol * 0.8;
       const y = center - relativeBias * scale + animatedDrift;
       const pulse = (Math.sin(frameRef.current * 0.07) + 1) / 2;
 
@@ -653,7 +659,11 @@ function RelativeStrengthChart({
       const cH = c.height / dpr;
       ctx.clearRect(0, 0, cW, cH);
 
-      if (transRef.current.active && transRef.current.from && transRef.current.to) {
+      if (
+        transRef.current.active &&
+        transRef.current.from &&
+        transRef.current.to
+      ) {
         const from = transRef.current.from;
         const to = transRef.current.to;
         const alpha = transRef.current.alpha;
