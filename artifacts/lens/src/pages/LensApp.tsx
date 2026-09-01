@@ -629,21 +629,23 @@ function RelativeStrengthChart({
       alpha: number,
     ) {
       const center = cH / 2;
-      const scale = cH * 1.5;
-      const relativeBias =
-        (Math.abs(data.botBias) - Math.abs(data.topBias)) / 2;
       const volTop = VOLATILITY[topId] ?? 0.03;
       const volBot = VOLATILITY[bottomId] ?? 0.03;
       const combinedVol = (volTop + volBot) / 2;
-      const animatedDrift =
-        Math.sin(frameRef.current * 0.035) * cH * combinedVol * 0.8;
-      const y = center - relativeBias * scale + animatedDrift;
+      const amplitude = cH * combinedVol * 0.8;
+      const frequency = 0.04;
       const pulse = (Math.sin(frameRef.current * 0.07) + 1) / 2;
 
       context.globalAlpha = alpha;
       context.beginPath();
-      context.moveTo(0, y);
-      context.lineTo(cW, y);
+
+      for (let x = 0; x <= cW; x += 2) {
+        const y =
+          center + Math.sin(x * frequency + frameRef.current * 0.05) * amplitude;
+        if (x === 0) context.moveTo(x, y);
+        else context.lineTo(x, y);
+      }
+
       context.strokeStyle = `rgba(200,200,200,${0.35 + pulse * 0.25})`;
       context.lineWidth = 1.5;
       context.lineJoin = "round";
