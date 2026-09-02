@@ -679,10 +679,11 @@ function RelativeStrengthChart({
 
     function drawPanel(cW: number, cH: number) {
       const sectionW = cW / 3;
-      const panelH = cH;
+      const offsetY = 0;
       const padding = 12;
-      const graphBottom = Math.max(18, cH - 24);
-      const center = cH / 2;
+      const panelH = Math.max(18, cH - 24);
+      const graphBottom = offsetY + panelH;
+      const center = offsetY + panelH / 2;
       const references = [
         { label: "LOW", amplitude: 0, frequency: 0 },
         { label: "MEDIUM", amplitude: cH * 0.09, frequency: 0.025 },
@@ -731,7 +732,11 @@ function RelativeStrengthChart({
         ctx.font = "8px monospace";
         ctx.textAlign = "center";
         ctx.textBaseline = "bottom";
-        ctx.fillText(reference.label, index * sectionW + sectionW / 2, panelH - 12);
+        ctx.fillText(
+          reference.label,
+          index * sectionW + sectionW / 2,
+          offsetY + panelH - 12,
+        );
       });
 
       ctx.fillStyle = "rgba(255,255,255,0.35)";
