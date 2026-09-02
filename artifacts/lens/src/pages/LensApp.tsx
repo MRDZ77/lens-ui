@@ -680,10 +680,10 @@ function RelativeStrengthChart({
     function drawPanel(cW: number, cH: number) {
       const sectionW = cW / 3;
       const padding = 12;
-      const panelH = Math.max(18, cH - 24);
-      const offsetY = Math.max(0, (cH - panelH) / 2);
-      const graphBottom = offsetY + panelH;
-      const center = offsetY + panelH / 2;
+      const graphTop = 0;
+      const graphBottom = cH;
+      const panelH = graphBottom - graphTop;
+      const midY = (graphBottom - graphTop) / 2 + graphTop;
       const references = [
         { label: "LOW", amplitude: 0, frequency: 0 },
         { label: "MEDIUM", amplitude: cH * 0.09, frequency: 0.025 },
@@ -703,13 +703,13 @@ function RelativeStrengthChart({
         ctx.beginPath();
 
         if (reference.label === "LOW") {
-          ctx.moveTo(drawLeft, center);
-          ctx.lineTo(drawRight, center);
+          ctx.moveTo(drawLeft, midY);
+          ctx.lineTo(drawRight, midY);
         } else {
           for (let x = drawLeft; x <= drawRight; x++) {
             const localX = x - drawLeft;
             const y =
-              center +
+              midY +
               Math.sin(
                 (localX + frameRef.current * 1.2) * reference.frequency,
               ) *
@@ -735,7 +735,7 @@ function RelativeStrengthChart({
         ctx.fillText(
           reference.label,
           index * sectionW + sectionW / 2,
-          offsetY + panelH - 12,
+          graphBottom - 12,
         );
       });
 
@@ -1806,7 +1806,7 @@ export default function LensApp() {
               <div
                 style={{
                   flex: 1,
-                  minHeight: 0,
+                  minHeight: 120,
                   borderRadius: 10,
                   overflow: "hidden",
                   background: "rgba(255,255,255,0.005)",
