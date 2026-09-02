@@ -679,12 +679,14 @@ function RelativeStrengthChart({
 
     function drawPanel(cW: number, cH: number) {
       const sectionW = cW / 3;
+      const panelH = cH;
+      const padding = 12;
       const graphBottom = Math.max(18, cH - 24);
-      const center = graphBottom / 2;
+      const center = cH / 2;
       const references = [
         { label: "LOW", amplitude: 0, frequency: 0 },
-        { label: "MEDIUM", amplitude: cH * 0.18, frequency: 0.025 },
-        { label: "HIGH", amplitude: cH * 0.35, frequency: 0.04 },
+        { label: "MEDIUM", amplitude: cH * 0.09, frequency: 0.025 },
+        { label: "HIGH", amplitude: cH * 0.175, frequency: 0.04 },
       ];
 
       ctx.save();
@@ -695,14 +697,16 @@ function RelativeStrengthChart({
       references.forEach((reference, index) => {
         const left = index * sectionW;
         const right = left + sectionW;
+        const drawLeft = left + padding;
+        const drawRight = right - padding;
         ctx.beginPath();
 
         if (reference.label === "LOW") {
-          ctx.moveTo(left + 8, center);
-          ctx.lineTo(right - 8, center);
+          ctx.moveTo(drawLeft, center);
+          ctx.lineTo(drawRight, center);
         } else {
-          for (let x = left; x <= right; x++) {
-            const localX = x - left;
+          for (let x = drawLeft; x <= drawRight; x++) {
+            const localX = x - drawLeft;
             const y =
               center +
               Math.sin(
@@ -727,7 +731,7 @@ function RelativeStrengthChart({
         ctx.font = "8px monospace";
         ctx.textAlign = "center";
         ctx.textBaseline = "bottom";
-        ctx.fillText(reference.label, index * sectionW + sectionW / 2, cH - 7);
+        ctx.fillText(reference.label, index * sectionW + sectionW / 2, panelH - 12);
       });
 
       ctx.fillStyle = "rgba(255,255,255,0.35)";
