@@ -1805,7 +1805,7 @@ export default function LensApp() {
 
               <div
                 style={{
-                  height: "140px",
+                  height: "180px",
                   flex: "none",
                   borderRadius: 10,
                   overflow: "hidden",
