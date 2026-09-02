@@ -622,43 +622,52 @@ function RelativeStrengthChart({
       dataRef.current = computeParams(topId, bottomId, rates);
 
     function drawLine(
-      context: CanvasRenderingContext2D,
+      ctx: CanvasRenderingContext2D,
       cW: number,
       cH: number,
       data: { topBias: number; botBias: number },
       alpha: number,
     ) {
-      const center = cH / 2;
       const volTop = VOLATILITY[topId] ?? 0.03;
       const volBot = VOLATILITY[bottomId] ?? 0.03;
       const combinedVol = (volTop + volBot) / 2;
 
-      let amplitude: number;
+      let level: "LOW" | "MEDIUM" | "HIGH";
       if (combinedVol >= 0.06) {
-        amplitude = cH * 0.35; // HIGH
+        level = "HIGH";
       } else if (combinedVol >= 0.025) {
-        amplitude = cH * 0.18; // MEDIUM
+        level = "MEDIUM";
       } else {
-        amplitude = cH * 0.05; // LOW
-      }
-      const frequency = 0.04;
-      const pulse = (Math.sin(frameRef.current * 0.07) + 1) / 2;
-
-      context.globalAlpha = alpha;
-      context.beginPath();
-
-      for (let x = 0; x <= cW; x += 2) {
-        const y =
-          center + Math.sin(x * frequency + frameRef.current * 0.05) * amplitude;
-        if (x === 0) context.moveTo(x, y);
-        else context.lineTo(x, y);
+        level = "LOW";
       }
 
-      context.strokeStyle = `rgba(200,200,200,${0.35 + pulse * 0.25})`;
-      context.lineWidth = 1.5;
-      context.lineJoin = "round";
-      context.stroke();
-      context.globalAlpha = 1;
+      if (topId === bottomId) {
+        level = "LOW";
+      }
+
+      // LOW: línea completamente plana — sin Math.sin, solo una línea recta
+      if (level === "LOW") {
+        ctx.beginPath();
+        ctx.moveTo(0, cH / 2);
+        ctx.lineTo(cW, cH / 2);
+        ctx.strokeStyle = "rgba(200,200,200,0.55)";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      } else {
+        // MEDIUM y HIGH usan seno pero con amplitud fija
+        const amp = level === "HIGH" ? cH * 0.35 : cH * 0.18;
+        const freq = level === "HIGH" ? 0.04 : 0.025;
+        ctx.beginPath();
+        for (let x = 0; x <= cW; x++) {
+          const y = cH / 2 + Math.sin((x + frameRef.current * 1.2) * freq) * amp;
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = "rgba(200,200,200,0.55)";
+        ctx.lineWidth = 1.2;
+        ctx.lineJoin = "round";
+        ctx.stroke();
+      }
     }
 
     function tick() {
@@ -1699,7 +1708,9 @@ export default function LensApp() {
                     textTransform: "uppercase",
                   }}
                 >
-                  fuerza relativa
+                  {topAsset.id === bottomAsset.id
+                    ? "pair synchronization"
+                    : "fuerza relativa"}
                 </span>
               </div>
             </div>
