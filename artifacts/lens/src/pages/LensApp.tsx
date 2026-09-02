@@ -287,7 +287,7 @@ function computeParams(
   if (topId === botId) {
     return { topBias: 0.012, botBias: -0.012, topAmp: 0.004, botAmp: 0.004 };
   }
-  // valor en USD de cada activo (para calcular fuerza relativa)
+  // valor en USD de cada activo (para calcular relative tension)
   const vTop = FOREX_IDS.has(topId) ? 1 / rates[topId] : (rates[topId] ?? 1);
   const vBot = FOREX_IDS.has(botId) ? 1 / rates[botId] : (rates[botId] ?? 1);
   const total = vTop + vBot;
@@ -1710,7 +1710,7 @@ export default function LensApp() {
                 >
                   {topAsset.id === bottomAsset.id
                     ? "pair synchronization"
-                    : "fuerza relativa"}
+                    : "relative tension"}
                 </span>
               </div>
             </div>
