@@ -577,12 +577,19 @@ function RelativeStrengthChart({
   const dataRef = useRef<{ topBias: number; botBias: number } | null>(null);
   const frameRef = useRef(0);
   const animRef = useRef<number>(0);
+  const [panelOpen, setPanelOpen] = useState(false);
   const transRef = useRef<{
     active: boolean;
     from?: { topBias: number; botBias: number };
     to?: { topBias: number; botBias: number };
     alpha: number;
   }>({ active: false, alpha: 0 });
+
+  useEffect(() => {
+    if (topId === bottomId && panelOpen) {
+      setPanelOpen(false);
+    }
+  }, [topId, bottomId, panelOpen]);
 
   useEffect(() => {
     const next = computeParams(topId, bottomId, rates);
@@ -670,6 +677,77 @@ function RelativeStrengthChart({
       }
     }
 
+    function drawPanel(cW: number, cH: number) {
+      const sectionW = cW / 3;
+      const graphBottom = Math.max(18, cH - 24);
+      const center = graphBottom / 2;
+      const references = [
+        { label: "LOW", amplitude: 0, frequency: 0 },
+        { label: "MEDIUM", amplitude: cH * 0.18, frequency: 0.025 },
+        { label: "HIGH", amplitude: cH * 0.35, frequency: 0.04 },
+      ];
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, cW, graphBottom);
+      ctx.clip();
+
+      references.forEach((reference, index) => {
+        const left = index * sectionW;
+        const right = left + sectionW;
+        ctx.beginPath();
+
+        if (reference.label === "LOW") {
+          ctx.moveTo(left + 8, center);
+          ctx.lineTo(right - 8, center);
+        } else {
+          for (let x = left; x <= right; x++) {
+            const localX = x - left;
+            const y =
+              center +
+              Math.sin(
+                (localX + frameRef.current * 1.2) * reference.frequency,
+              ) *
+                reference.amplitude;
+            if (x === left) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+        }
+
+        ctx.strokeStyle = "rgba(200,200,200,0.55)";
+        ctx.lineWidth = 1.2;
+        ctx.lineJoin = "round";
+        ctx.stroke();
+      });
+
+      ctx.restore();
+
+      references.forEach((reference, index) => {
+        ctx.fillStyle = "rgba(255,255,255,0.35)";
+        ctx.font = "8px monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "bottom";
+        ctx.fillText(reference.label, index * sectionW + sectionW / 2, cH - 7);
+      });
+
+      ctx.fillStyle = "rgba(255,255,255,0.35)";
+      ctx.font = "12px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("X", cW - 14, 14);
+    }
+
+    function drawHandle(cW: number, cH: number) {
+      const handleWidth = 40;
+      ctx.beginPath();
+      ctx.moveTo(cW / 2 - handleWidth / 2, cH - 10);
+      ctx.lineTo(cW / 2 + handleWidth / 2, cH - 10);
+      ctx.strokeStyle = "rgba(255,255,255,0.18)";
+      ctx.lineWidth = 3;
+      ctx.lineCap = "butt";
+      ctx.stroke();
+    }
+
     function tick() {
       frameRef.current++;
       const c = canvasRef.current;
@@ -678,18 +756,27 @@ function RelativeStrengthChart({
       const cH = c.height / dpr;
       ctx.clearRect(0, 0, cW, cH);
 
-      if (
-        transRef.current.active &&
-        transRef.current.from &&
-        transRef.current.to
-      ) {
-        const from = transRef.current.from;
-        const to = transRef.current.to;
-        const alpha = transRef.current.alpha;
-        drawLine(ctx, cW, cH, from, 1 - alpha);
-        drawLine(ctx, cW, cH, to, alpha);
-      } else if (dataRef.current) {
-        drawLine(ctx, cW, cH, dataRef.current, 1);
+      const showPanel = panelOpen && topId !== bottomId;
+      if (showPanel) {
+        drawPanel(cW, cH);
+      } else {
+        if (
+          transRef.current.active &&
+          transRef.current.from &&
+          transRef.current.to
+        ) {
+          const from = transRef.current.from;
+          const to = transRef.current.to;
+          const alpha = transRef.current.alpha;
+          drawLine(ctx, cW, cH, from, 1 - alpha);
+          drawLine(ctx, cW, cH, to, alpha);
+        } else if (dataRef.current) {
+          drawLine(ctx, cW, cH, dataRef.current, 1);
+        }
+
+        if (topId !== bottomId) {
+          drawHandle(cW, cH);
+        }
       }
 
       animRef.current = requestAnimationFrame(tick);
@@ -697,11 +784,37 @@ function RelativeStrengthChart({
 
     tick();
     return () => cancelAnimationFrame(animRef.current);
-  }, [topId, bottomId, rates]);
+  }, [topId, bottomId, rates, panelOpen]);
 
   return (
     <canvas
       ref={canvasRef}
+      onClick={(event) => {
+        if (topId === bottomId) {
+          setPanelOpen(false);
+          return;
+        }
+
+        const rect = event.currentTarget.getBoundingClientRect();
+        const x = event.clientX - rect.left;
+        const y = event.clientY - rect.top;
+
+        if (panelOpen) {
+          if (x >= rect.width - 36 && y <= 36) {
+            setPanelOpen(false);
+          }
+          return;
+        }
+
+        const handleCenter = rect.width / 2;
+        if (
+          y >= rect.height - 28 &&
+          x >= handleCenter - 28 &&
+          x <= handleCenter + 28
+        ) {
+          setPanelOpen(true);
+        }
+      }}
       style={{
         width: "100%",
         height: "100%",
