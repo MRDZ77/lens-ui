@@ -679,9 +679,9 @@ function RelativeStrengthChart({
 
     function drawPanel(cW: number, cH: number) {
       const sectionW = cW / 3;
-      const offsetY = 0;
       const padding = 12;
       const panelH = Math.max(18, cH - 24);
+      const offsetY = Math.max(0, (cH - panelH) / 2);
       const graphBottom = offsetY + panelH;
       const center = offsetY + panelH / 2;
       const references = [
