@@ -394,7 +394,7 @@ function TensionChart({
       alpha: number,
     ) {
       const n = d.top.length;
-      const mid = cH * 0.7;
+      const mid = cH * 0.5;
       const sc = cH * 0.9;
       const toX = (i: number) => (i / (n - 1)) * cW;
       const toY = (v: number) => mid - v * sc;
@@ -1773,8 +1773,8 @@ export default function LensApp() {
 
               <div
                 style={{
-                  flex: 1,
-                  minHeight: 0,
+                  height: "180px",
+                  flex: "none",
                   position: "relative",
                   borderRadius: 10,
                   overflow: "hidden",
@@ -1805,8 +1805,8 @@ export default function LensApp() {
 
               <div
                 style={{
-                  flex: 1,
-                  minHeight: 120,
+                  height: "140px",
+                  flex: "none",
                   borderRadius: 10,
                   overflow: "hidden",
                   background: "rgba(255,255,255,0.005)",
