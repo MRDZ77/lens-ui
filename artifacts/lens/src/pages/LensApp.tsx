@@ -1,0 +1,4671 @@
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+
+const API_URL = "https://lens-api-qu0x.onrender.com/api/prices";
+
+// ─── Catálogo completo ──ui───────lens───────────────────────────────────────────────
+const CATALOG: Record<string, any[]> = {
+  Currencies: [
+    { id: "MXN", label: "MXN", flag: "🇲🇽", name: "Mexican Peso" },
+    { id: "USD", label: "USD", flag: "🇺🇸", name: "Dollar" },
+    { id: "EUR", label: "EUR", flag: "🇪🇺", name: "Euro" },
+    { id: "GBP", label: "GBP", flag: "🇬🇧", name: "Pound Sterling" },
+    { id: "JPY", label: "JPY", flag: "🇯🇵", name: "Yen" },
+    { id: "CAD", label: "CAD", flag: "🇨🇦", name: "Canadian Dollar" },
+    { id: "BRL", label: "BRL", flag: "🇧🇷", name: "Real" },
+    { id: "CHF", label: "CHF", flag: "🇨🇭", name: "Swiss Franc" },
+    { id: "CNY", label: "CNY", flag: "🇨🇳", name: "Yuan" },
+    { id: "ARS", label: "ARS", flag: "🇦🇷", name: "Argentine Peso" },
+  ],
+  Crypto: [
+    { id: "BTC", label: "BTC", symbol: "₿", name: "Bitcoin", color: "#F7931A" },
+    {
+      id: "ETH",
+      label: "ETH",
+      symbol: "Ξ",
+      name: "Ethereum",
+      color: "#627EEA",
+    },
+    { id: "SOL", label: "SOL", symbol: "◎", name: "Solana", color: "#9945FF" },
+    { id: "XRP", label: "XRP", symbol: "✕", name: "XRP", color: "#346AA9" },
+    { id: "ADA", label: "ADA", symbol: "₳", name: "Cardano", color: "#0D99FF" },
+    {
+      id: "DOGE",
+      label: "DOGE",
+      symbol: "Ð",
+      name: "Dogecoin",
+      color: "#C2A633",
+    },
+    {
+      id: "AVAX",
+      label: "AVAX",
+      symbol: "▲",
+      name: "Avalanche",
+      color: "#E84142",
+    },
+    {
+      id: "DOT",
+      label: "DOT",
+      symbol: "●",
+      name: "Polkadot",
+      color: "#E6007A",
+    },
+  ],
+  Commodities: [
+    { id: "XAU", label: "XAU", symbol: "◈", name: "Gold", color: "#C9A84C" },
+    { id: "XAG", label: "XAG", symbol: "◇", name: "Silver", color: "#A8A9AD" },
+    {
+      id: "WTI",
+      label: "WTI",
+      symbol: "⬡",
+      name: "Oil",
+      color: "#6B4F2A",
+    },
+    { id: "CU", label: "CU", symbol: "⬟", name: "Copper", color: "#B87333" },
+  ],
+};
+
+const ALL_ASSETS: any[] = Object.values(CATALOG).flat();
+const DEFAULT_FAVORITES = ["MXN", "USD", "BTC", "XAU"];
+
+function getAsset(id: string): any {
+  return ALL_ASSETS.find((a) => a.id === id) ?? { id, label: id, name: id };
+}
+
+// ─── Volatilidad por activo ───────────────────────────────────────────────────
+const VOLATILITY: Record<string, number> = {
+  USD: 0.006,
+  EUR: 0.009,
+  GBP: 0.01,
+  JPY: 0.012,
+  CAD: 0.01,
+  BRL: 0.025,
+  CHF: 0.007,
+  CNY: 0.008,
+  ARS: 0.055,
+  MXN: 0.038,
+  BTC: 0.072,
+  ETH: 0.082,
+  SOL: 0.095,
+  XRP: 0.068,
+  ADA: 0.088,
+  DOGE: 0.105,
+  AVAX: 0.098,
+  DOT: 0.09,
+  XAU: 0.016,
+  XAG: 0.028,
+  WTI: 0.042,
+  CU: 0.03,
+};
+
+// ─── Rates por defecto (fallback) ─────────────────────────────────────────────
+const DEFAULT_RATES: Record<string, number> = {
+  USD: 1,
+  MXN: 17.21,
+  EUR: 0.849,
+  GBP: 0.746,
+  JPY: 160.3,
+  CAD: 1.39,
+  BRL: 5.89,
+  CHF: 0.79,
+  CNY: 7.27,
+  ARS: 1438,
+  BTC: 81351,
+  ETH: 2357,
+  SOL: 167,
+  XRP: 1.13,
+  ADA: 0.172,
+  DOGE: 0.086,
+  AVAX: 6.6,
+  DOT: 0.96,
+  XAU: 2320,
+  XAG: 27.5,
+  WTI: 78.5,
+  CU: 4.2,
+};
+
+// ─── buildRates — lee el JSON del API y construye rates normalizados a USD ────
+// Forex (MXN, EUR, GBP...): usdRate = unidades por dólar → para convertir: amount / rate
+// Crypto (BTC, ETH...): usd = dólares por unidad → rate = precio directo
+// XAU/XAG: el API los da como open.er-api metals → invertir (1/rate)
+function buildRates(data: any): Record<string, number> {
+  const fx = data?.exchangeRates ?? {};
+  const px = data?.prices ?? {};
+
+  // helper para leer forex con fallback
+  const fxRate = (id: string, fallback: number) => fx[id]?.usdRate ?? fallback;
+
+  // helper para leer crypto con fallback
+  const pxRate = (id: string, fallback: number) => px[id]?.usd ?? fallback;
+
+  return {
+    USD: 1,
+    // Forex — unidades por dólar
+    MXN: fxRate("MXN", 17.21),
+    EUR: fxRate("EUR", 0.849),
+    GBP: fxRate("GBP", 0.746),
+    JPY: fxRate("JPY", 160.3),
+    CAD: fxRate("CAD", 1.39),
+    BRL: fxRate("BRL", 5.89),
+    CHF: fxRate("CHF", 0.79),
+    CNY: fxRate("CNY", 7.27),
+    ARS: fxRate("ARS", 1438),
+    // Crypto — dólares por unidad
+    BTC: pxRate("BTC", 81351),
+    ETH: pxRate("ETH", 2357),
+    SOL: pxRate("SOL", 167),
+    XRP: pxRate("XRP", 1.13),
+    ADA: pxRate("ADA", 0.172),
+    DOGE: pxRate("DOGE", 0.086),
+    AVAX: pxRate("AVAX", 6.6),
+    DOT: pxRate("DOT", 0.96),
+    // Commodities — dólares por unidad
+    XAU: pxRate("XAU", 2320),
+    XAG: pxRate("XAG", 27.5),
+    WTI: pxRate("WTI", 78.5),
+    CU: pxRate("CU", 4.2),
+  };
+}
+
+// ─── Tipos de activo ──────────────────────────────────────────────────────────
+// "forex"  → rate = unidades por USD  (MXN, EUR, GBP, JPY, CAD, BRL, CHF, CNY, ARS)
+// "crypto" → rate = USD por unidad    (BTC, ETH, SOL, XRP, ADA, DOGE, AVAX, DOT, XAU, XAG, WTI, CU)
+const FOREX_IDS = new Set([
+  "MXN",
+  "EUR",
+  "GBP",
+  "JPY",
+  "CAD",
+  "BRL",
+  "CHF",
+  "CNY",
+  "ARS",
+]);
+
+function toUSD(
+  amount: number,
+  id: string,
+  rates: Record<string, number>,
+): number {
+  if (id === "USD") return amount;
+  if (FOREX_IDS.has(id)) return amount / rates[id]; // ej: 100 MXN / 17.21 = 5.81 USD
+  return amount * rates[id]; // ej: 1 BTC * 81351 = 81351 USD
+}
+
+function fromUSD(
+  usd: number,
+  id: string,
+  rates: Record<string, number>,
+): number {
+  if (id === "USD") return usd;
+  if (FOREX_IDS.has(id)) return usd * rates[id]; // ej: 5.81 USD * 17.21 = 100 MXN
+  return usd / rates[id]; // ej: 81351 USD / 81351 = 1 BTC
+}
+
+function convert(
+  amount: number,
+  from: string,
+  to: string,
+  rates: Record<string, number>,
+): number {
+  if (from === to) return amount;
+  const usd = toUSD(amount, from, rates);
+  return fromUSD(usd, to, rates);
+}
+
+// ─── Formateo por activo ──────────────────────────────────────────────────────
+function fmt(v: number, id: string): string {
+  if (id === "BTC") return "₿ " + v.toFixed(6);
+  if (id === "ETH") return "Ξ " + v.toFixed(4);
+  if (id === "SOL") return "◎ " + v.toFixed(4);
+  if (id === "XRP") return "✕ " + v.toFixed(4);
+  if (id === "ADA") return "₳ " + v.toFixed(2);
+  if (id === "DOGE") return "Ð " + v.toFixed(2);
+  if (id === "AVAX") return "▲ " + v.toFixed(4);
+  if (id === "DOT") return "● " + v.toFixed(4);
+  if (id === "XAU") return "◈ " + v.toFixed(4) + " oz";
+  if (id === "XAG") return "◇ " + v.toFixed(3) + " oz";
+  if (id === "WTI") return "⬡ " + v.toFixed(2) + " bbl";
+  if (id === "CU") return "⬟ " + v.toFixed(3) + " lb";
+  if (id === "USD")
+    return (
+      "$ " +
+      v.toLocaleString("en-US", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })
+    );
+  if (id === "EUR")
+    return (
+      "€ " +
+      v.toLocaleString("de-DE", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })
+    );
+  if (id === "GBP")
+    return (
+      "£ " +
+      v.toLocaleString("en-GB", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })
+    );
+  if (id === "JPY") return "¥ " + Math.round(v).toLocaleString("ja-JP");
+  if (id === "ARS")
+    return (
+      "$ " +
+      v.toLocaleString("es-AR", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })
+    );
+  // resto de forex
+  return v.toLocaleString("es-MX", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+// ─── Velas (historial) ────────────────────────────────────────────────────────
+// Una sola gráfica de velas del activo de comparación. Por dentro la base es
+// el dólar (como en FOMO): las velas se traen en USD y se muestran en la
+// referencia elegida. Fuentes reales públicas, sin key, sin datos inventados:
+//  - crypto: velas Coinbase Exchange (OHLC real)
+//  - divisas: cierres diarios Frankfurter (base USD); vela diaria derivada de
+//    cierres reales: open = cierre anterior, close = cierre del día,
+//    high = max(open, close), low = min(open, close)
+//  - commodities: sin fuente real gratuita sin key → sin historial, nunca
+//    velas aleatorias. Nunca se usa Math.random para las velas.
+type Candle = { t: number; o: number; h: number; l: number; c: number; v?: number };
+type CandleRange = "1D" | "1S" | "1M" | "3M" | "YTD" | "1A" | "5A" | "All";
+type CandleStatus = "loading" | "ok" | "empty" | "error";
+
+const CRYPTO_IDS = new Set([
+  "BTC",
+  "ETH",
+  "SOL",
+  "XRP",
+  "ADA",
+  "DOGE",
+  "AVAX",
+  "DOT",
+]);
+const COMMODITY_IDS = new Set(["XAU", "XAG", "WTI", "CU"]);
+function usdPerUnitNow(id: string, rates: Record<string, number>): number {
+  if (id === "USD") return 1;
+  if (FOREX_IDS.has(id)) return 1 / (rates[id] ?? 1);
+  return rates[id] ?? 1;
+}
+
+function dateStr(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+// Serie diaria de cierres en USD entre dos fechas: [{ fecha, usd por 1 unidad }].
+// null = sin fuente real gratuita sin key.
+// Crypto: Coinbase solo devuelve 300 velas por llamada → se piden en bloques
+// de 300 días. Divisas: Frankfurter acepta el rango completo en una llamada.
+async function fetchUsdDailyClosesRange(
+  id: string,
+  start: Date,
+  end: Date,
+): Promise<{ date: string; t: number; usd: number }[] | null> {
+  if (id === "USD") {
+    const out = [];
+    for (
+      let d = new Date(start);
+      d <= end;
+      d = new Date(d.getTime() + 86400000)
+    ) {
+      out.push({ date: dateStr(d), t: d.getTime(), usd: 1 });
+    }
+    return out;
+  }
+  if (CRYPTO_IDS.has(id)) {
+    const chunks: { date: string; t: number; usd: number }[] = [];
+    let chunkStart = new Date(start);
+    while (chunkStart <= end) {
+      const chunkEnd = new Date(
+        Math.min(end.getTime(), chunkStart.getTime() + 299 * 86400000),
+      );
+      const r = await fetch(
+        `https://api.exchange.coinbase.com/products/${id}-USD/candles?granularity=86400&start=${chunkStart.toISOString()}&end=${chunkEnd.toISOString()}`,
+      );
+      if (!r.ok) throw new Error("coinbase");
+      const rows: any[] = await r.json();
+      rows.forEach((row) => {
+        chunks.push({
+          date: dateStr(new Date(row[0] * 1000)),
+          t: row[0] * 1000,
+          usd: row[4],
+        });
+      });
+      chunkStart = new Date(chunkEnd.getTime() + 86400000);
+    }
+    return chunks.sort((a, b) => a.t - b.t);
+  }
+  if (FOREX_IDS.has(id)) {
+    const r = await fetch(
+      `https://api.frankfurter.dev/v1/${dateStr(start)}..${dateStr(end)}?base=USD&symbols=${id}`,
+    );
+    if (!r.ok) throw new Error("frankfurter");
+    const data: any = await r.json();
+    return Object.keys(data.rates ?? {})
+      .sort()
+      .map((date) => ({
+        date,
+        t: new Date(date + "T00:00:00Z").getTime(),
+        usd: 1 / data.rates[date][id],
+      }));
+  }
+  return null; // commodities: sin fuente real gratuita sin key
+}
+
+// Últimos `days` días de cierres diarios.
+async function fetchUsdDailyCloses(id: string, days: number) {
+  const end = new Date();
+  const start = new Date(end.getTime() - (days + 2) * 86400000);
+  return fetchUsdDailyClosesRange(id, start, end);
+}
+
+// Velas horarias en USD (crypto, Coinbase): [time, low, high, open, close, volume]
+async function fetchUsdHourlyCandles(id: string): Promise<Candle[] | null> {
+  if (!CRYPTO_IDS.has(id)) return null;
+  const end = new Date();
+  const start = new Date(end.getTime() - 25 * 3600000);
+  const r = await fetch(
+    `https://api.exchange.coinbase.com/products/${id}-USD/candles?granularity=3600&start=${start.toISOString()}&end=${end.toISOString()}`,
+  );
+  if (!r.ok) throw new Error("coinbase");
+  const rows: any[] = await r.json();
+  return rows
+    .map((row) => ({
+      t: row[0] * 1000,
+      o: row[3],
+      h: row[2],
+      l: row[1],
+      c: row[4],
+      v: row[5],
+    }))
+    .sort((a, b) => a.t - b.t);
+}
+
+// Velas DIARIAS reales OHLC en USD (crypto, Coinbase): [time, low, high,
+// open, close, volume]. A diferencia de fetchUsdDailyCloses (que solo
+// guarda el cierre), aquí sí vienen el máximo y el mínimo reales del día:
+// sin esto las velas diarias no tienen mecha, porque ratioDailyCandles
+// ponía h = max(o,c) y l = min(o,c), o sea mecha cero por construcción.
+// Saneado: se tira la vela si algún OHLC es <= 0, y si un extremo es un
+// tick malo (low a menos de la mitad del cuerpo, o high a más del doble)
+// se recorta al cuerpo, para que un solo dato malo no reviente la escala.
+async function fetchUsdDailyOHLC(
+  id: string,
+  days: number,
+): Promise<Candle[] | null> {
+  if (!CRYPTO_IDS.has(id)) return null;
+  const end = new Date();
+  const start = new Date(end.getTime() - (days + 2) * 86400000);
+  const out: Candle[] = [];
+  let chunkStart = new Date(start);
+  while (chunkStart <= end) {
+    const chunkEnd = new Date(
+      Math.min(end.getTime(), chunkStart.getTime() + 299 * 86400000),
+    );
+    const r = await fetch(
+      `https://api.exchange.coinbase.com/products/${id}-USD/candles?granularity=86400&start=${chunkStart.toISOString()}&end=${chunkEnd.toISOString()}`,
+    );
+    if (!r.ok) throw new Error("coinbase");
+    const rows: any[] = await r.json();
+    rows.forEach((row) => {
+      const o = row[3];
+      const h = row[2];
+      const l = row[1];
+      const c = row[4];
+      if (!(o > 0 && h > 0 && l > 0 && c > 0)) return;
+      const lo = Math.min(o, c);
+      const hi = Math.max(o, c);
+      out.push({
+        t: row[0] * 1000,
+        o,
+        h: h > 2 * hi ? hi : h,
+        l: l < 0.5 * lo ? lo : l,
+        c,
+        v: row[5],
+      });
+    });
+    chunkStart = new Date(chunkEnd.getTime() + 86400000);
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+
+// Velas diarias de la relación con máximos/mínimos REALES (crypto/crypto):
+// o y c son el ratio de los cierres, h/l el ratio de los extremos reales.
+function ratioDailyCandlesOHLC(bot: Candle[], top: Candle[]): Candle[] {
+  const topByDate = new Map(
+    top.map((c) => [dateStr(new Date(c.t)), c]),
+  );
+  const out: Candle[] = [];
+  for (const b of bot) {
+    const t = topByDate.get(dateStr(new Date(b.t)));
+    if (!t) continue;
+    out.push({
+      t: b.t,
+      o: b.o / t.o,
+      h: Math.max(b.h / t.o, b.h / t.c),
+      l: Math.min(b.l / t.o, b.l / t.c),
+      c: b.c / t.c,
+      v: b.v,
+    });
+  }
+  return out;
+}
+
+// Velas diarias OHLC del activo cotizadas con los cierres diarios de la
+// comparación (caso BTC-USD: la comparación es USD = 1, así que es exacto;
+// con comparación en divisa, el extremo real del activo se conserva y la
+// comparación se toma constante dentro del día).
+function ratioOHLCtoCloses(
+  bot: Candle[],
+  top: { date: string; t: number; usd: number }[],
+): Candle[] {
+  const topByDate = new Map(top.map((d) => [d.date, d.usd]));
+  const out: Candle[] = [];
+  for (const b of bot) {
+    const q = topByDate.get(dateStr(new Date(b.t)));
+    if (!q) continue;
+    out.push({
+      t: b.t,
+      o: b.o / q,
+      h: b.h / q,
+      l: b.l / q,
+      c: b.c / q,
+      v: b.v,
+    });
+  }
+  return out;
+}
+
+// Velas diarias de la relación (1 unidad del activo de comparación en la
+// referencia elegida), derivadas de cierres diarios reales.
+function ratioDailyCandles(
+  bottom: { date: string; t: number; usd: number }[],
+  top: { date: string; t: number; usd: number }[],
+): Candle[] {
+  const topByDate = new Map(top.map((d) => [d.date, d.usd]));
+  const ratios = bottom
+    .filter((d) => topByDate.has(d.date))
+    .map((d) => ({ t: d.t, ratio: d.usd / (topByDate.get(d.date) as number) }));
+  const out: Candle[] = [];
+  for (let i = 1; i < ratios.length; i++) {
+    const o = ratios[i - 1].ratio;
+    const c = ratios[i].ratio;
+    out.push({ t: ratios[i].t, o, h: Math.max(o, c), l: Math.min(o, c), c });
+  }
+  return out;
+}
+
+// Velas diarias de un activo en USD convertidas con el tipo actual (solo se
+// usa cuando la referencia no tiene historial diario; la forma de la serie se
+// conserva, los niveles quedan anclados al tipo actual).
+function convertDailyCloses(
+  bot: { date: string; t: number; usd: number }[],
+  topUsd: number,
+): Candle[] {
+  const out: Candle[] = [];
+  for (let i = 1; i < bot.length; i++) {
+    const o = bot[i - 1].usd / topUsd;
+    const c = bot[i].usd / topUsd;
+    out.push({ t: bot[i].t, o, h: Math.max(o, c), l: Math.min(o, c), c });
+  }
+  return out;
+}
+
+// Rango → días de historia diaria (salvo 1D, que es horaria en crypto).
+// Todo = hasta 10 años: lo máximo que se pide de la fuente real, sin inventar
+// días (Frankfurter no publica fines de semana; Coinbase va en bloques).
+function rangeDays(range: CandleRange): number {
+  const now = new Date();
+  if (range === "1S") return 7;
+  if (range === "1M") return 30;
+  if (range === "3M") return 90;
+  if (range === "YTD") {
+    const jan1 = new Date(now.getFullYear(), 0, 1);
+    return Math.max(
+      2,
+      Math.ceil((now.getTime() - jan1.getTime()) / 86400000),
+    );
+  }
+  if (range === "1A") return 365;
+  if (range === "5A") return 1825;
+  if (range === "All") return 3650;
+  return 7;
+}
+
+// Velas del activo (assetId) cotizado en la comparación (quoteId), como
+// en la foto: BTC-USD = BTC en USD, con BTC de referencia y USD de
+// comparación. Se llama con (topAsset.id, bottomAsset.id).
+async function fetchCandles(
+  assetId: string,
+  quoteId: string,
+  range: CandleRange,
+  rates: Record<string, number>,
+): Promise<{ candles: Candle[]; status: "ok" | "empty" }> {
+  if (COMMODITY_IDS.has(assetId)) return { candles: [], status: "empty" };
+  const days = rangeDays(range);
+  if (range === "1D") {
+    if (CRYPTO_IDS.has(assetId)) {
+      const bot = await fetchUsdHourlyCandles(assetId);
+      if (!bot || bot.length === 0) return { candles: [], status: "empty" };
+      if (CRYPTO_IDS.has(quoteId)) {
+        const top = await fetchUsdHourlyCandles(quoteId);
+        if (top) {
+          const topByT = new Map(top.map((c) => [c.t, c]));
+          const out = bot
+            .filter((c) => topByT.has(c.t))
+            .map((c) => {
+              const t = topByT.get(c.t) as Candle;
+              return {
+                t: c.t,
+                o: c.o / t.o,
+                h: c.h / t.h,
+                l: c.l / t.l,
+                c: c.c / t.c,
+              };
+            });
+          return { candles: out, status: out.length ? "ok" : "empty" };
+        }
+      }
+      const topUsd = usdPerUnitNow(quoteId, rates);
+      return {
+        candles: bot.map((c) => ({
+          t: c.t,
+          o: c.o / topUsd,
+          h: c.h / topUsd,
+          l: c.l / topUsd,
+          c: c.c / topUsd,
+        })),
+        status: "ok",
+      };
+    }
+    // divisas en 1D: solo hay cierres diarios → últimas velas diarias
+    const bot = await fetchUsdDailyCloses(assetId, 3);
+    if (!bot) return { candles: [], status: "empty" };
+    const top = await fetchUsdDailyCloses(quoteId, 3);
+    if (!top) {
+      const out = convertDailyCloses(bot, usdPerUnitNow(quoteId, rates));
+      return { candles: out, status: out.length ? "ok" : "empty" };
+    }
+    const out = ratioDailyCandles(bot, top);
+    return { candles: out, status: out.length ? "ok" : "empty" };
+  }
+  // Crypto: velas diarias OHLC reales de Coinbase, con mecha real. La ruta
+  // de cierres (ratioDailyCandles) dejaba h = max(o,c) y l = min(o,c), o sea
+  // mecha cero en todos los rangos diarios — por eso faltaban las mechas.
+  if (CRYPTO_IDS.has(assetId)) {
+    const botOHLC = await fetchUsdDailyOHLC(assetId, days);
+    if (botOHLC && botOHLC.length > 0) {
+      if (CRYPTO_IDS.has(quoteId)) {
+        const topOHLC = await fetchUsdDailyOHLC(quoteId, days);
+        if (topOHLC && topOHLC.length > 0) {
+          const out = ratioDailyCandlesOHLC(botOHLC, topOHLC);
+          return { candles: out, status: out.length ? "ok" : "empty" };
+        }
+      }
+      const top = await fetchUsdDailyCloses(quoteId, days);
+      if (top) {
+        const out = ratioOHLCtoCloses(botOHLC, top);
+        return { candles: out, status: out.length ? "ok" : "empty" };
+      }
+      const topUsd = usdPerUnitNow(quoteId, rates);
+      const out = botOHLC.map((c) => ({
+        t: c.t,
+        o: c.o / topUsd,
+        h: c.h / topUsd,
+        l: c.l / topUsd,
+        c: c.c / topUsd,
+      }));
+      return { candles: out, status: out.length ? "ok" : "empty" };
+    }
+  }
+  // Divisas (Frankfurter solo publica cierres diarios, no hay máximo/mínimo
+  // real del día): se conserva la ruta de cierres, con mecha = cuerpo.
+  const bot = await fetchUsdDailyCloses(assetId, days);
+  if (!bot) return { candles: [], status: "empty" };
+  const top = await fetchUsdDailyCloses(quoteId, days);
+  if (!top) {
+    const out = convertDailyCloses(bot, usdPerUnitNow(quoteId, rates));
+    return { candles: out, status: out.length ? "ok" : "empty" };
+  }
+  const out = ratioDailyCandles(bot, top);
+  return { candles: out, status: out.length ? "ok" : "empty" };
+}
+
+// ─── Gráfica de velas ─────────────────────────────────────────────────────────
+// Como en la foto de referencia: teal si sube, rojo si baja. Escala de precios
+// a la izquierda, años abajo cuando el rango cubre más de un año, línea
+// punteada en el último precio. Escala logarítmica cuando max/min es mayor a
+// 5x (si no, en rangos largos los primeros años se aplastan).
+const CANDLE_UP = "#26a69a";
+const CANDLE_DOWN = "#ef5350";
+// Ancho reservado a la izquierda de la gráfica de velas (escala de precios).
+const CANDLE_LEFT_PAD = 54;
+
+// Ventana visible del zoom de velas: recorta start/count a la serie.
+// Límite: nunca menos de 1 vela ni más de toda la serie.
+function clampCandleView(
+  start: number,
+  count: number,
+  total: number,
+): { start: number; count: number } {
+  const c = Math.max(1, Math.min(total, Math.round(count)));
+  const s = Math.max(0, Math.min(Math.max(0, total - c), Math.round(start)));
+  return { start: s, count: c };
+}
+
+// Formato de la foto: número plano con punto de miles y coma decimal
+// (es-ES), sin símbolo. 43.293 USD, 240.000, 55.000, 12.500, 3.100, 750.
+function fmtPhoto(v: number): string {
+  const a = Math.abs(v);
+  const decimals = a >= 1000 ? 0 : a >= 100 ? 2 : a >= 1 ? 2 : a >= 0.01 ? 4 : 6;
+  return v.toLocaleString("es-ES", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: decimals,
+  });
+}
+
+function fmtScale(v: number): string {
+  // etiquetas del eje: enteros con punto de miles como en la foto; con
+  // decimales solo cuando el valor es pequeño (< 10)
+  const a = Math.abs(v);
+  const decimals = a >= 10 ? 0 : a >= 1 ? 2 : 4;
+  return v.toLocaleString("es-ES", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: decimals,
+  });
+}
+
+// Redondeo a 2 cifras significativas, para las etiquetas de la escala log.
+function round2sig(v: number): number {
+  if (v === 0) return 0;
+  const p = Math.pow(10, Math.floor(Math.log10(Math.abs(v))) - 1);
+  return Math.round(v / p) * p;
+}
+
+// ─── Datos clave + datos técnicos (hoja de velas) ───────────────────────────
+// Todo real, nada inventado: CoinGecko (market cap, volumen 24h, ATH,
+// supply) y volumen real de las velas de Coinbase; indicadores calculados
+// con las velas reales del par. Lo que no tiene fuente gratuita fiable sin
+// key (Open Interest, Liquidations) se muestra "—", nunca un número inventado.
+
+const COINGECKO_IDS: Record<string, string> = {
+  BTC: "bitcoin",
+  ETH: "ethereum",
+  SOL: "solana",
+  XRP: "ripple",
+  ADA: "cardano",
+  DOGE: "dogecoin",
+  AVAX: "avalanche-2",
+  DOT: "polkadot",
+};
+
+type CgRow = {
+  market_cap: number | null;
+  fully_diluted_valuation: number | null;
+  total_volume: number | null;
+  ath: number | null;
+  circulating_supply: number | null;
+  total_supply: number | null;
+} | null;
+
+async function fetchCoinGecko(id: string): Promise<CgRow> {
+  const cg = COINGECKO_IDS[id];
+  if (!cg) return null;
+  const r = await fetch(
+    `https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=${cg}`,
+  );
+  if (!r.ok) throw new Error("coingecko");
+  const rows: any[] = await r.json();
+  if (!rows || rows.length === 0) return null;
+  const d = rows[0];
+  return {
+    market_cap: typeof d.market_cap === "number" ? d.market_cap : null,
+    fully_diluted_valuation:
+      typeof d.fully_diluted_valuation === "number"
+        ? d.fully_diluted_valuation
+        : null,
+    total_volume: typeof d.total_volume === "number" ? d.total_volume : null,
+    ath: typeof d.ath === "number" ? d.ath : null,
+    circulating_supply:
+      typeof d.circulating_supply === "number" ? d.circulating_supply : null,
+    total_supply: typeof d.total_supply === "number" ? d.total_supply : null,
+  };
+}
+
+// Formato compacto como en el video: 5,74K · 264,37M · 857,42B (es-ES).
+function fmtCompact(v: number): string {
+  const a = Math.abs(v);
+  const num = (x: number) =>
+    x.toLocaleString("es-ES", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+  if (a >= 1e12) return `${num(v / 1e12)}T`;
+  if (a >= 1e9) return `${num(v / 1e9)}B`;
+  if (a >= 1e6) return `${num(v / 1e6)}M`;
+  if (a >= 1e3) return `${num(v / 1e3)}K`;
+  return num(v);
+}
+
+// ─── Indicadores técnicos (sobre cierres/OHLC reales del par) ───────────────
+type TechAction = "Buy" | "Sell" | "Neutral";
+type TechRow = { name: string; value: number | null; action: TechAction };
+
+function sma(values: number[], period: number): (number | null)[] {
+  const out: (number | null)[] = new Array(values.length).fill(null);
+  let sum = 0;
+  for (let i = 0; i < values.length; i++) {
+    sum += values[i];
+    if (i >= period) sum -= values[i - period];
+    if (i >= period - 1) out[i] = sum / period;
+  }
+  return out;
+}
+
+function ema(values: number[], period: number): (number | null)[] {
+  const out: (number | null)[] = new Array(values.length).fill(null);
+  const k = 2 / (period + 1);
+  let prev: number | null = null;
+  for (let i = 0; i < values.length; i++) {
+    if (i === period - 1) {
+      let s = 0;
+      for (let j = 0; j < period; j++) s += values[j];
+      prev = s / period;
+    } else if (i >= period) {
+      prev = values[i] * k + (prev as number) * (1 - k);
+    }
+    out[i] = prev;
+  }
+  return out;
+}
+
+function wma(values: number[], period: number): (number | null)[] {
+  const out: (number | null)[] = new Array(values.length).fill(null);
+  const denom = (period * (period + 1)) / 2;
+  for (let i = period - 1; i < values.length; i++) {
+    let s = 0;
+    for (let j = 0; j < period; j++) s += values[i - j] * (period - j);
+    out[i] = s / denom;
+  }
+  return out;
+}
+
+function last<T>(arr: (T | null)[]): T | null {
+  for (let i = arr.length - 1; i >= 0; i--) if (arr[i] !== null) return arr[i];
+  return null;
+}
+
+function rsi(closes: number[], period = 14): number | null {
+  if (closes.length < period + 1) return null;
+  let gain = 0;
+  let loss = 0;
+  for (let i = 1; i <= period; i++) {
+    const d = closes[i] - closes[i - 1];
+    if (d >= 0) gain += d;
+    else loss -= d;
+  }
+  let avgG = gain / period;
+  let avgL = loss / period;
+  for (let i = period + 1; i < closes.length; i++) {
+    const d = closes[i] - closes[i - 1];
+    avgG = (avgG * (period - 1) + Math.max(d, 0)) / period;
+    avgL = (avgL * (period - 1) + Math.max(-d, 0)) / period;
+  }
+  if (avgL === 0) return 100;
+  return 100 - 100 / (1 + avgG / avgL);
+}
+
+function stochK(candles: Candle[], period = 14): number | null {
+  if (candles.length < period) return null;
+  const lastN = candles.slice(-period);
+  const hh = Math.max(...lastN.map((c) => c.h));
+  const ll = Math.min(...lastN.map((c) => c.l));
+  if (hh === ll) return 50;
+  const raw = lastN.map((c) => ((c.c - ll) / (hh - ll)) * 100);
+  const k = sma(raw, 3);
+  return last(k);
+}
+
+function cci(candles: Candle[], period = 20): number | null {
+  if (candles.length < period) return null;
+  const tp = candles.map((c) => (c.h + c.l + c.c) / 3);
+  const m = last(sma(tp, period));
+  if (m === null) return null;
+  const slice = tp.slice(-period);
+  const md =
+    slice.reduce((s, v) => s + Math.abs(v - m), 0) / period;
+  if (md === 0) return 0;
+  return (tp[tp.length - 1] - m) / (0.015 * md);
+}
+
+function adx(candles: Candle[], period = 14): number | null {
+  if (candles.length < period * 2 + 1) return null;
+  const tr: number[] = [];
+  const plus: number[] = [];
+  const minus: number[] = [];
+  for (let i = 1; i < candles.length; i++) {
+    const h = candles[i].h;
+    const l = candles[i].l;
+    const pc = candles[i - 1].c;
+    tr.push(Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc)));
+    const up = h - candles[i - 1].h;
+    const dn = candles[i - 1].l - l;
+    plus.push(up > dn && up > 0 ? up : 0);
+    minus.push(dn > up && dn > 0 ? dn : 0);
+  }
+  const wilder = (arr: number[]): number[] => {
+    const out: number[] = [];
+    let s = 0;
+    for (let i = 0; i < arr.length; i++) {
+      if (i < period) {
+        s += arr[i];
+        out.push(i === period - 1 ? s : 0);
+      } else {
+        out.push((out[i - 1] * (period - 1) + arr[i]) / period);
+      }
+    }
+    return out;
+  };
+  const str = wilder(tr);
+  const sp = wilder(plus);
+  const sm = wilder(minus);
+  const dx: number[] = [];
+  for (let i = period - 1; i < str.length; i++) {
+    if (str[i] === 0) {
+      dx.push(0);
+      continue;
+    }
+    const diP = (100 * sp[i]) / str[i];
+    const diM = (100 * sm[i]) / str[i];
+    dx.push(diP + diM === 0 ? 0 : (100 * Math.abs(diP - diM)) / (diP + diM));
+  }
+  return last(sma(dx, period));
+}
+
+function awesomeOsc(candles: Candle[]): number | null {
+  const med = candles.map((c) => (c.h + c.l) / 2);
+  const a = last(sma(med, 5));
+  const b = last(sma(med, 34));
+  if (a === null || b === null) return null;
+  return a - b;
+}
+
+function macdLevel(closes: number[]): number | null {
+  const e12 = last(ema(closes, 12));
+  const e26 = last(ema(closes, 26));
+  if (e12 === null || e26 === null) return null;
+  return e12 - e26;
+}
+
+function stochRsi(closes: number[]): number | null {
+  if (closes.length < 14 + 14) return null;
+  const rsiSeries: number[] = [];
+  for (let i = 14; i < closes.length; i++) {
+    const v = rsi(closes.slice(0, i + 1), 14);
+    if (v !== null) rsiSeries.push(v);
+  }
+  if (rsiSeries.length < 14) return null;
+  const slice = rsiSeries.slice(-14);
+  const hh = Math.max(...slice);
+  const ll = Math.min(...slice);
+  if (hh === ll) return 50;
+  const raw = slice.map((v) => ((v - ll) / (hh - ll)) * 100);
+  return last(sma(raw, 3));
+}
+
+function williamsR(candles: Candle[], period = 14): number | null {
+  if (candles.length < period) return null;
+  const lastN = candles.slice(-period);
+  const hh = Math.max(...lastN.map((c) => c.h));
+  const ll = Math.min(...lastN.map((c) => c.l));
+  if (hh === ll) return -50;
+  return (-100 * (hh - candles[candles.length - 1].c)) / (hh - ll);
+}
+
+function bullBear(candles: Candle[], closes: number[]): number | null {
+  const e13 = last(ema(closes, 13));
+  if (e13 === null) return null;
+  const c = candles[candles.length - 1];
+  return (c.h + c.l) / 2 - e13;
+}
+
+function ultimateOsc(candles: Candle[]): number | null {
+  if (candles.length < 28 + 1) return null;
+  const bp: number[] = [];
+  const tr: number[] = [];
+  for (let i = 1; i < candles.length; i++) {
+    const pc = candles[i - 1].c;
+    const l = candles[i].l;
+    const h = candles[i].h;
+    bp.push(candles[i].c - Math.min(l, pc));
+    tr.push(Math.max(h, pc) - Math.min(l, pc));
+  }
+  const avg = (arr: number[], n: number) => {
+    const s = arr.slice(-n);
+    return s.reduce((a, b) => a + b, 0) / n;
+  };
+  const a7 = avg(bp, 7) / avg(tr, 7);
+  const a14 = avg(bp, 14) / avg(tr, 14);
+  const a28 = avg(bp, 28) / avg(tr, 28);
+  return 100 * ((4 * a7 + 2 * a14 + a28) / 7);
+}
+
+function hullMA(closes: number[], period = 9): number | null {
+  const half = Math.floor(period / 2);
+  const wHalf = wma(closes, half);
+  const wFull = wma(closes, period);
+  const diff = closes.map((_, i) =>
+    wHalf[i] !== null && wFull[i] !== null
+      ? 2 * (wHalf[i] as number) - (wFull[i] as number)
+      : 0,
+  );
+  const start = closes.findIndex((_, i) => wHalf[i] !== null && wFull[i] !== null);
+  if (start < 0) return null;
+  const h = wma(diff.slice(start), Math.round(Math.sqrt(period)));
+  return last(h);
+}
+
+function vwma(candles: Candle[], closes: number[], period = 20): number | null {
+  if (candles.length < period) return null;
+  const slice = candles.slice(-period);
+  if (slice.some((c) => c.v === undefined || c.v === null)) return null;
+  let num = 0;
+  let den = 0;
+  for (let i = 0; i < period; i++) {
+    num += closes[closes.length - period + i] * (slice[i].v as number);
+    den += slice[i].v as number;
+  }
+  return den === 0 ? null : num / den;
+}
+
+function kijun(candles: Candle[], period = 26): number | null {
+  if (candles.length < period) return null;
+  const lastN = candles.slice(-period);
+  return (
+    (Math.max(...lastN.map((c) => c.h)) +
+      Math.min(...lastN.map((c) => c.l))) /
+    2
+  );
+}
+
+function oscAction(kind: string, v: number | null): TechAction {
+  if (v === null) return "Neutral";
+  switch (kind) {
+    case "rsi":
+      return v > 70 ? "Sell" : v < 30 ? "Buy" : "Neutral";
+    case "stoch":
+      return v > 80 ? "Sell" : v < 20 ? "Buy" : "Neutral";
+    case "cci":
+      return v > 100 ? "Sell" : v < -100 ? "Buy" : "Neutral";
+    case "adx":
+      return "Neutral"; // ADX mide fuerza, no dirección
+    case "ao":
+    case "momentum":
+    case "macd":
+    case "bbp":
+      return v > 0 ? "Buy" : v < 0 ? "Sell" : "Neutral";
+    case "stochrsi":
+      return v > 80 ? "Sell" : v < 20 ? "Buy" : "Neutral";
+    case "williams":
+      return v > -20 ? "Sell" : v < -80 ? "Buy" : "Neutral";
+    case "uo":
+      return v > 70 ? "Sell" : v < 30 ? "Buy" : "Neutral";
+    default:
+      return "Neutral";
+  }
+}
+
+function computeTechnical(candles: Candle[]): {
+  oscillators: TechRow[];
+  movingAverages: TechRow[];
+  pivots: { classic: number[]; fib: number[]; camarilla: number[]; wood: number[] } | null;
+} | null {
+  if (candles.length < 30) return null;
+  const closes = candles.map((c) => c.c);
+  const close = closes[closes.length - 1];
+  const oscDefs: { name: string; kind: string; v: number | null }[] = [
+    { name: "RSI (14)", kind: "rsi", v: rsi(closes, 14) },
+    { name: "Stochastic %K (14, 3, 3)", kind: "stoch", v: stochK(candles, 14) },
+    { name: "Commodity Channel Index (20)", kind: "cci", v: cci(candles, 20) },
+    { name: "Average Directional Index (14)", kind: "adx", v: adx(candles, 14) },
+    { name: "Awesome Oscillator", kind: "ao", v: awesomeOsc(candles) },
+    { name: "Momentum (10)", kind: "momentum", v: closes.length > 10 ? close - closes[closes.length - 11] : null },
+    { name: "MACD Level (12, 26)", kind: "macd", v: macdLevel(closes) },
+    { name: "Stochastic RSI Fast (3, 3, 14, 14)", kind: "stochrsi", v: stochRsi(closes) },
+    { name: "Williams %R (14)", kind: "williams", v: williamsR(candles, 14) },
+    { name: "Bull Bear Power", kind: "bbp", v: bullBear(candles, closes) },
+    { name: "Ultimate Oscillator (7, 14, 28)", kind: "uo", v: ultimateOsc(candles) },
+  ];
+  const oscillators: TechRow[] = oscDefs.map((d) => ({
+    name: d.name,
+    value: d.v,
+    action: oscAction(d.kind, d.v),
+  }));
+
+  const maDefs: { name: string; v: number | null }[] = [];
+  for (const p of [10, 20, 30, 50, 100, 200]) {
+    maDefs.push({ name: `EMA (${p})`, v: last(ema(closes, p)) });
+    maDefs.push({ name: `SMA (${p})`, v: last(sma(closes, p)) });
+  }
+  maDefs.push({ name: "Hull Moving Average (9)", v: hullMA(closes, 9) });
+  maDefs.push({ name: "Volume Weighted Moving Average (20)", v: vwma(candles, closes, 20) });
+  maDefs.push({ name: "Ichimoku Base Line (9, 26, 52, 26)", v: kijun(candles, 26) });
+  const movingAverages: TechRow[] = maDefs.map((d) => ({
+    name: d.name,
+    value: d.v,
+    action:
+      d.v === null ? "Neutral" : close > d.v ? "Buy" : close < d.v ? "Sell" : "Neutral",
+  }));
+
+  // Pivots con el OHLC real del día anterior (penúltima vela diaria).
+  let pivots: { classic: number[]; fib: number[]; camarilla: number[]; wood: number[] } | null = null;
+  if (candles.length >= 2) {
+    const prev = candles[candles.length - 2];
+    const H = prev.h;
+    const L = prev.l;
+    const C = prev.c;
+    const range = H - L;
+    const P = (H + L + C) / 3;
+    const classic = [
+      H + 2 * (P - L),
+      P + range,
+      2 * P - L,
+      P,
+      2 * P - H,
+      P - range,
+      L - 2 * (H - P),
+    ];
+    const fib = [
+      P + range,
+      P + 0.618 * range,
+      P + 0.382 * range,
+      P,
+      P - 0.382 * range,
+      P - 0.618 * range,
+      P - range,
+    ];
+    const camarilla = [
+      C + 0.275 * range,
+      C + 0.183 * range,
+      C + 0.0916 * range,
+      P,
+      C - 0.0916 * range,
+      C - 0.183 * range,
+      C - 0.275 * range,
+    ];
+    const Pw = (H + L + 2 * C) / 4;
+    const wood = [
+      H + 2 * (Pw - L),
+      Pw + range,
+      2 * Pw - L,
+      Pw,
+      2 * Pw - H,
+      Pw - range,
+      L - 2 * (H - Pw),
+    ];
+    pivots = { classic, fib, camarilla, wood };
+  }
+  return { oscillators, movingAverages, pivots };
+}
+
+function countsOf(rows: TechRow[]): { sell: number; neutral: number; buy: number } {
+  let sell = 0;
+  let neutral = 0;
+  let buy = 0;
+  for (const r of rows) {
+    if (r.action === "Sell") sell++;
+    else if (r.action === "Buy") buy++;
+    else neutral++;
+  }
+  return { sell, neutral, buy };
+}
+
+// -1 (fuerte venta) a +1 (fuerte compra), por proporción de Buy vs Sell.
+function gaugeScore(rows: TechRow[]): number {
+  if (rows.length === 0) return 0;
+  const c = countsOf(rows);
+  return (c.buy - c.sell) / rows.length;
+}
+
+function verdictFromScore(score: number): { label: string; color: string } {
+  if (score <= -0.6) return { label: "Strong Sell", color: "#ef5350" };
+  if (score <= -0.2) return { label: "Sell", color: "#ef5350" };
+  if (score < 0.2) return { label: "Neutral", color: "rgba(255,255,255,0.55)" };
+  if (score < 0.6) return { label: "Buy", color: "#3b82f6" };
+  return { label: "Strong Buy", color: "#3b82f6" };
+}
+
+// Velocímetro semicircular como en el video: 5 arcos (Strong Sell rojo,
+// Sell rojo oscuro, Neutral gris, Buy azul, Strong Buy azul) y aguja blanca.
+function Gauge({ score, size = 220 }: { score: number; size?: number }) {
+  const cx = size / 2;
+  const cy = size * 0.48;
+  const r = size * 0.38;
+  const arcColors = ["#ef5350", "#b91c1c", "#6b7280", "#3b82f6", "#2563eb"];
+  const seg = 180 / 5;
+  const gap = 2.5;
+  const polar = (deg: number, rad: number) => {
+    const a = (deg * Math.PI) / 180;
+    return { x: cx + rad * Math.cos(a), y: cy - rad * Math.sin(a) };
+  };
+  const arcPath = (a0: number, a1: number) => {
+    const p0 = polar(a0, r);
+    const p1 = polar(a1, r);
+    return `M ${p0.x} ${p0.y} A ${r} ${r} 0 0 1 ${p1.x} ${p1.y}`;
+  };
+  const angle = 180 - ((score + 1) / 2) * 180;
+  const tip = polar(angle, r - 14);
+  return (
+    <svg
+      width={size}
+      height={size * 0.55}
+      viewBox={`0 0 ${size} ${size * 0.55}`}
+      style={{ display: "block", margin: "0 auto" }}
+      aria-hidden="true"
+    >
+      {arcColors.map((color, i) => (
+        <path
+          key={i}
+          d={arcPath(180 - i * seg - gap / 2, 180 - (i + 1) * seg + gap / 2)}
+          stroke={color}
+          strokeWidth={size * 0.045}
+          strokeLinecap="round"
+          fill="none"
+        />
+      ))}
+      <line
+        x1={cx}
+        y1={cy}
+        x2={tip.x}
+        y2={tip.y}
+        stroke="#fff"
+        strokeWidth={2.5}
+        strokeLinecap="round"
+      />
+      <circle cx={cx} cy={cy} r={size * 0.02} fill="#fff" />
+    </svg>
+  );
+}
+
+// Cajita de conteos Sell / Neutral / Buy como en el video.
+function CountsBox({ sell, neutral, buy }: { sell: number; neutral: number; buy: number }) {
+  const cell = (label: string, n: number) => (
+    <div style={{ flex: 1, textAlign: "center" }}>
+      <div
+        style={{
+          fontFamily: "Inter, system-ui, -apple-system, sans-serif",
+          fontWeight: 600,
+          fontSize: 13,
+          color: "rgba(255,255,255,0.75)",
+        }}
+      >
+        {label}
+      </div>
+      <div
+        style={{
+          fontFamily: "Inter, system-ui, -apple-system, sans-serif",
+          fontWeight: 800,
+          fontSize: 18,
+          color: "#fff",
+          marginTop: 2,
+        }}
+      >
+        {n}
+      </div>
+    </div>
+  );
+  return (
+    <div
+      style={{
+        display: "flex",
+        background: "rgba(255,255,255,0.10)",
+        borderRadius: 12,
+        padding: "10px 8px",
+        width: "fit-content",
+        margin: "10px auto 0",
+        gap: 24,
+      }}
+    >
+      {cell("Sell", sell)}
+      {cell("Neutral", neutral)}
+      {cell("Buy", buy)}
+    </div>
+  );
+}
+
+// Fila etiqueta izquierda / valor derecha, como en Key Statistics del video.
+function StatRow({
+  label,
+  value,
+  suffix,
+}: {
+  label: string;
+  value: string;
+  suffix?: string;
+}) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        justifyContent: "space-between",
+        alignItems: "baseline",
+        gap: 12,
+        padding: "11px 0",
+        borderBottom: "1px solid rgba(255,255,255,0.05)",
+      }}
+    >
+      <span
+        style={{
+          fontFamily: "Inter, system-ui, -apple-system, sans-serif",
+          fontSize: 14,
+          color: "rgba(255,255,255,0.85)",
+        }}
+      >
+        {label}
+      </span>
+      <span
+        style={{
+          fontFamily: "Inter, system-ui, -apple-system, sans-serif",
+          fontWeight: 700,
+          fontSize: 14,
+          color: "#fff",
+          textAlign: "right",
+          whiteSpace: "nowrap",
+        }}
+      >
+        {value}
+        {suffix ? (
+          <span
+            style={{
+              fontSize: 10,
+              color: "rgba(255,255,255,0.45)",
+              fontWeight: 600,
+            }}
+          >
+            {" "}
+            {suffix}
+          </span>
+        ) : null}
+      </span>
+    </div>
+  );
+}
+
+// Bloque velocímetro + título + veredicto + cajita de conteos (vista detalle).
+function TechGaugeBlock({ title, rows }: { title: string; rows: TechRow[] }) {
+  const score = gaugeScore(rows);
+  const v = verdictFromScore(score);
+  const c = countsOf(rows);
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        padding: "18px 0 4px",
+      }}
+    >
+      <Gauge score={score} size={210} />
+      <div
+        style={{
+          fontFamily: "Inter, system-ui, -apple-system, sans-serif",
+          fontWeight: 700,
+          fontSize: 15,
+          color: "rgba(255,255,255,0.75)",
+          marginTop: 4,
+        }}
+      >
+        {title}
+      </div>
+      <div
+        style={{
+          fontFamily: "Inter, system-ui, -apple-system, sans-serif",
+          fontWeight: 800,
+          fontSize: 20,
+          color: v.color,
+          marginTop: 2,
+        }}
+      >
+        {v.label}
+      </div>
+      <CountsBox sell={c.sell} neutral={c.neutral} buy={c.buy} />
+    </div>
+  );
+}
+
+// Tabla Nombre / Valor / Acción (osciladores y medias móviles).
+function TechTable({ title, rows }: { title: string; rows: TechRow[] }) {
+  const head = {
+    fontFamily: "Inter, system-ui, -apple-system, sans-serif",
+    fontSize: 12,
+    color: "rgba(255,255,255,0.45)",
+  } as const;
+  return (
+    <div style={{ padding: "22px 16px 0" }}>
+      <h3
+        style={{
+          fontFamily: "Inter, system-ui, -apple-system, sans-serif",
+          fontWeight: 800,
+          fontSize: 18,
+          color: "#fff",
+          letterSpacing: "-0.01em",
+          marginBottom: 6,
+        }}
+      >
+        {title}
+      </h3>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          padding: "8px 0",
+          borderBottom: "1px solid rgba(255,255,255,0.10)",
+          ...head,
+        }}
+      >
+        <span>Name</span>
+        <span style={{ display: "flex", gap: 16 }}>
+          <span style={{ width: 84, textAlign: "right" }}>Value</span>
+          <span style={{ width: 52, textAlign: "right" }}>Action</span>
+        </span>
+      </div>
+      {rows.map((r) => {
+        const color =
+          r.action === "Buy"
+            ? "#3b82f6"
+            : r.action === "Sell"
+              ? "#ef5350"
+              : "rgba(255,255,255,0.45)";
+        return (
+          <div
+            key={r.name}
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 12,
+              padding: "11px 0",
+              borderBottom: "1px solid rgba(255,255,255,0.05)",
+            }}
+          >
+            <span
+              style={{
+                fontFamily: "Inter, system-ui, -apple-system, sans-serif",
+                fontSize: 13,
+                color: "rgba(255,255,255,0.85)",
+                flex: 1,
+              }}
+            >
+              {r.name}
+            </span>
+            <span
+              style={{
+                fontFamily: "Inter, system-ui, -apple-system, sans-serif",
+                fontSize: 13,
+                color: "rgba(255,255,255,0.9)",
+                width: 84,
+                textAlign: "right",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {r.value === null ? "—" : fmtPhoto(r.value)}
+            </span>
+            <span
+              style={{
+                fontFamily: "Inter, system-ui, -apple-system, sans-serif",
+                fontSize: 13,
+                color,
+                width: 52,
+                textAlign: "right",
+              }}
+            >
+              {r.action}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function CandleChart({ candles }: { candles: Candle[] }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  // Ventana visible del zoom: qué tramo de la serie se está viendo.
+  // null = serie completa. El pinch/wheel cambia start/count; al cambiar
+  // la serie (rango o activo) se vuelve a la vista completa.
+  const [view, setView] = useState<{ start: number; count: number } | null>(
+    null,
+  );
+  const viewRef = useRef<{ start: number; count: number } | null>(null);
+  useEffect(() => {
+    viewRef.current = null;
+    setView(null);
+  }, [candles]);
+  const visible = useMemo(
+    () =>
+      view
+        ? candles.slice(
+            view.start,
+            Math.min(candles.length, view.start + view.count),
+          )
+        : candles,
+    [candles, view],
+  );
+
+  // Mechas: en rangos largos (Todo = ~3.650 velas diarias) cada vela
+  // queda de menos de 1px y la mecha no se ve, por eso en el video
+  // nunca se ven así. Se agrupan las velas visibles en ~100 barras
+  // (O = primera apertura, H = máximo, L = mínimo, C = último cierre,
+  // datos reales, sin inventar nada): cada vela tiene ancho y mecha
+  // visibles, como en el video — en Todo se ven ~70-100 velas, como en
+  // el ejemplo. Con zoom no hay agrupación.
+  const displayed = useMemo(() => {
+    if (visible.length <= 100) return visible;
+    const bucket = Math.ceil(visible.length / 100);
+    const out: Candle[] = [];
+    for (let i = 0; i < visible.length; i += bucket) {
+      const g = visible.slice(i, i + bucket);
+      out.push({
+        t: g[0].t,
+        o: g[0].o,
+        h: Math.max(...g.map((c) => c.h)),
+        l: Math.min(...g.map((c) => c.l)),
+        c: g[g.length - 1].c,
+      });
+    }
+    return out;
+  }, [visible]);
+
+  // Crosshair de un dedo (o mouse): fracción 0..1 de la gráfica.
+  // null = apagado. Se guarda también en ref para usarlo en el draw
+  // sin re-crear los listeners de gestos.
+  const [crossFrac, setCrossFrac] = useState<number | null>(null);
+  const crossRef = useRef<number | null>(null);
+  useEffect(() => {
+    crossRef.current = crossFrac;
+  }, [crossFrac]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const draw = () => {
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      const dpr = window.devicePixelRatio || 1;
+      const cW = canvas.offsetWidth;
+      const cH = canvas.offsetHeight;
+      if (!cW || !cH) return;
+      canvas.width = cW * dpr;
+      canvas.height = cH * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cW, cH);
+      if (displayed.length === 0) return;
+      const leftPad = CANDLE_LEFT_PAD;
+      const bottomPad = 16;
+      const plotW = cW - leftPad;
+      const plotH = cH - bottomPad;
+      // min/max solo del tramo visible: al hacer zoom el eje Y se
+      // recalcula al rango que se está viendo, como en el video.
+      const all = displayed.flatMap((c) => [c.h, c.l]);
+      let min = Math.min(...all);
+      let max = Math.max(...all);
+      if (min === max) {
+        min *= 0.999;
+        max *= 1.001;
+      }
+      // La escala log se decide con el rango REAL, antes del margen.
+      // Antes el margen del 8% se restaba en lineal (min -= (max-min)*0.08):
+      // en Todo eso dejaba min negativo y apagaba la log, y toda la
+      // historia de 2016-2020 (precios < $20.000) quedaba aplastada en una
+      // línea abajo, sin mechas visibles. En log el margen es
+      // multiplicativo, así min nunca se vuelve negativo.
+      const useLog = min > 0 && max / min > 5;
+      if (useLog) {
+        min /= 1.08;
+        max *= 1.08;
+      } else {
+        const pad = (max - min) * 0.08;
+        min -= pad;
+        max += pad;
+      }
+      const logMin = Math.log(min);
+      const logMax = Math.log(max);
+      const toY = (v: number) =>
+        useLog
+          ? ((logMax - Math.log(Math.max(v, min))) / (logMax - logMin)) *
+              (plotH - 8) +
+            4
+          : ((max - v) / (max - min)) * (plotH - 8) + 4;
+      const toX = (i: number) =>
+        leftPad + ((i + 0.5) / displayed.length) * plotW;
+      // cuadrícula + escala de precios a la izquierda, como en la foto:
+      // en log, 8 etiquetas redondeadas a 2 cifras (240.000, 55.000,
+      // 12.500, 3.100, 750, 190, 45, 10); en lineal, 5 filas.
+      const rows = useLog ? 7 : 4;
+      ctx.save();
+      ctx.strokeStyle = "rgba(255,255,255,0.020)";
+      ctx.lineWidth = 0.5;
+      let prevLabel = "";
+      for (let r = 0; r <= rows; r++) {
+        const raw = useLog
+          ? Math.exp(logMax - (r / rows) * (logMax - logMin))
+          : max - (r / rows) * (max - min);
+        const v = useLog ? round2sig(raw) : raw;
+        const y = toY(v);
+        ctx.beginPath();
+        ctx.moveTo(leftPad, y);
+        ctx.lineTo(cW, y);
+        ctx.stroke();
+        const label = fmtScale(v);
+        if (label === prevLabel) continue;
+        prevLabel = label;
+        // La etiqueta de arriba caía en y=4 con baseline en el medio y
+        // el glifo se cortaba por el borde superior del canvas (se veía
+        // la de arriba partida). La línea de cuadrícula y las velas se
+        // quedan donde estaban; solo la etiqueta se baja lo justo para
+        // que quepa entera dentro del canvas.
+        const labelY = Math.max(8, Math.min(plotH - 2, y));
+        ctx.fillStyle = "rgba(255,255,255,0.40)";
+        ctx.font = "600 11px Inter, system-ui, -apple-system, sans-serif";
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, leftPad - 6, labelY);
+      }
+      ctx.restore();
+      // eje X: etiquetas del rango VISIBLE, se mueven con el zoom.
+      // >365 días: años pares como en la foto (2014 2016 2018 2020 2022
+      // 2024 2026); 30–365 días: mes; ≤30 días: día. Nunca se empalman.
+      const spanDays =
+        (displayed[displayed.length - 1].t - displayed[0].t) / 86400000;
+      ctx.fillStyle = "rgba(255,255,255,0.40)";
+      ctx.font = "700 11px Inter, system-ui, -apple-system, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      let lastKey = "";
+      let lastLabelX = -Infinity;
+      displayed.forEach((c, i) => {
+        const d = new Date(c.t);
+        let key = "";
+        let label = "";
+        if (spanDays > 365) {
+          const y = d.getFullYear();
+          if (y % 2 !== 0) return;
+          key = String(y);
+          label = key;
+        } else if (spanDays > 30) {
+          key = `${d.getFullYear()}-${d.getMonth()}`;
+          label = `${d
+            .toLocaleString("en-US", { month: "short" })
+            .replace(".", "")} ${String(d.getFullYear()).slice(2)}`;
+        } else {
+          key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+          label = `${d.getDate()} ${d
+            .toLocaleString("en-US", { month: "short" })
+            .replace(".", "")}`;
+        }
+        if (key === lastKey) return;
+        lastKey = key;
+        const x = toX(i);
+        if (x - lastLabelX < 48) return;
+        lastLabelX = x;
+        ctx.fillText(label, x, plotH + 4);
+      });
+      const slot = plotW / displayed.length;
+      const bodyW = Math.max(2, Math.min(10, slot * 0.6));
+      displayed.forEach((c, i) => {
+        const x = toX(i);
+        const up = c.c >= c.o;
+        const col = up ? CANDLE_UP : CANDLE_DOWN;
+        const yO = toY(c.o);
+        const yC = toY(c.c);
+        const top = Math.min(yO, yC);
+        const h = Math.max(1.5, Math.abs(yC - yO));
+        ctx.fillStyle = col;
+        ctx.fillRect(x - bodyW / 2, top, bodyW, h);
+        // Mecha SIEMPRE después del cuerpo, de alto a bajo completo,
+        // 2px del mismo color que el cuerpo. La mecha debe SOBRESALIR
+        // del cuerpo por arriba y por abajo: si el alto-bajo real mide
+        // poco en pantalla, se estira a 4px por encima del cuerpo y 4px
+        // por debajo, para que TODAS las velas muestren su mecha, como
+        // en el video. El mínimo anterior era de 4px en total, así que
+        // en velas chicas la mecha quedaba escondida detrás del cuerpo.
+        let yH = toY(c.h);
+        let yL = toY(c.l);
+        yH = Math.min(yH, top - 4);
+        yL = Math.max(yL, top + h + 4);
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x, yH);
+        ctx.lineTo(x, yL);
+        ctx.stroke();
+      });
+      // línea punteada en el último precio del tramo visible
+      const last = displayed[displayed.length - 1];
+      ctx.save();
+      ctx.strokeStyle = "rgba(255,255,255,0.35)";
+      ctx.lineWidth = 0.6;
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.moveTo(leftPad, toY(last.c));
+      ctx.lineTo(cW, toY(last.c));
+      ctx.stroke();
+      ctx.restore();
+      // Crosshair de un dedo (o mouse): línea vertical en la vela más
+      // cercana + cajita con O/H/L/C, cambio y fecha, como en el video.
+      // La cajita va arriba y se voltea a la izquierda si no cabe a la
+      // derecha; al soltar el dedo desaparece (crossFrac = null).
+      if (crossFrac !== null && displayed.length > 0) {
+        const idx = Math.max(
+          0,
+          Math.min(
+            displayed.length - 1,
+            Math.floor(crossFrac * displayed.length),
+          ),
+        );
+        const c = displayed[idx];
+        const cx = toX(idx);
+        ctx.save();
+        ctx.strokeStyle = "rgba(255,255,255,0.45)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx, 4);
+        ctx.lineTo(cx, plotH);
+        ctx.stroke();
+        const up = c.c >= c.o;
+        const col = up ? CANDLE_UP : CANDLE_DOWN;
+        const chAbs = c.c - c.o;
+        const chPct = c.o !== 0 ? (chAbs / c.o) * 100 : 0;
+        const d = new Date(c.t);
+        const dateStr = `${d.getDate()} ${d
+          .toLocaleString("en-US", { month: "short" })
+          .replace(".", "")} ${d.getFullYear()}`;
+        ctx.font = "700 12px Inter, system-ui, -apple-system, sans-serif";
+        const line1a = `O ${fmtPhoto(c.o)}`;
+        const line1b = `H ${fmtPhoto(c.h)}`;
+        const line2a = `L ${fmtPhoto(c.l)}`;
+        const line2b = `C ${fmtPhoto(c.c)}`;
+        const line3 = `${chAbs >= 0 ? "+" : ""}${fmtPhoto(chAbs)} ${chPct >= 0 ? "+" : ""}${chPct.toFixed(2).replace(".", ",")}%`;
+        const boxW =
+          Math.max(
+            ctx.measureText(`${line1a}   ${line1b}`).width,
+            ctx.measureText(`${line2a}   ${line2b}`).width,
+            ctx.measureText(line3).width,
+          ) + 20;
+        const boxH = 86;
+        let bx = cx + 10;
+        if (bx + boxW > cW) bx = cx - 10 - boxW;
+        if (bx < leftPad) bx = leftPad;
+        const by = 8;
+        ctx.fillStyle = "rgba(10,10,10,0.92)";
+        ctx.strokeStyle = "rgba(255,255,255,0.25)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === "function") {
+          ctx.roundRect(bx, by, boxW, boxH, 8);
+        } else {
+          ctx.rect(bx, by, boxW, boxH);
+        }
+        ctx.fill();
+        ctx.stroke();
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillStyle = col;
+        ctx.fillText(line1a, bx + 10, by + 8);
+        ctx.fillText(
+          line1b,
+          bx + 10 + ctx.measureText(line1a).width + 14,
+          by + 8,
+        );
+        ctx.fillText(line2a, bx + 10, by + 28);
+        ctx.fillText(
+          line2b,
+          bx + 10 + ctx.measureText(line2a).width + 14,
+          by + 28,
+        );
+        ctx.fillText(line3, bx + 10, by + 48);
+        ctx.fillStyle = "rgba(255,255,255,0.55)";
+        ctx.font = "600 11px Inter, system-ui, -apple-system, sans-serif";
+        ctx.fillText(dateStr, bx + 10, by + 66);
+        ctx.restore();
+      }
+    };
+    draw();
+    // Garantía de repintado: si el primer dibujo corrió antes de que el
+    // layout o la fuente Inter estuvieran listos, la gráfica se vuelve a
+    // dibujar en el siguiente frame y cuando las fuentes cargan, para que
+    // las etiquetas del eje Y no se queden sin pintar.
+    let cancelled = false;
+    const raf = requestAnimationFrame(() => {
+      if (!cancelled) draw();
+    });
+    const fontsReady = (document as any).fonts?.ready;
+    if (fontsReady) {
+      fontsReady.then(() => {
+        if (!cancelled) draw();
+      });
+    }
+    window.addEventListener("resize", draw);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+      window.removeEventListener("resize", draw);
+    };
+  }, [displayed, crossFrac]);
+
+  // Gestos de la gráfica, como en el video del usuario:
+  // - UN dedo: se desambigua por dirección. Al tocar aparece el
+  //   crosshair (línea + cajita O/H/L/C). Si el dedo se mueve sobre
+  //   todo HORIZONTAL, sigue siendo crosshair y la gráfica no se
+  //   mueve ni hace zoom ni pan. Si se mueve sobre todo VERTICAL,
+  //   es el SCROLL de la hoja: se apaga el crosshair y el gesto pasa
+  //   al navegador para deslizar la información de abajo (Key
+  //   Statistics, Technical Data). Al soltar, el crosshair desaparece.
+  // - DOS dedos: pinch-to-zoom. El punto medio entre los dedos queda
+  //   fijo como centro del zoom: al abrir los dedos se ven menos velas,
+  //   más anchas; al cerrarlos, más velas, más angostas. Al poner el
+  //   segundo dedo se cancela el crosshair; al soltar uno no se queda
+  //   pegado. En escritorio el mouse mueve el crosshair, la rueda es
+  //   zoom y el doble clic resetea el zoom.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const fracAt = (clientX: number) => {
+      const rect = canvas.getBoundingClientRect();
+      return Math.max(
+        0,
+        Math.min(
+          1,
+          (clientX - rect.left - CANDLE_LEFT_PAD) /
+            Math.max(1, rect.width - CANDLE_LEFT_PAD),
+        ),
+      );
+    };
+    const zoomAt = (frac: number, factor: number) => {
+      const total = candles.length;
+      if (total < 2 || factor <= 0) return;
+      const cur = viewRef.current ?? { start: 0, count: total };
+      const anchor = cur.start + frac * cur.count;
+      const next = clampCandleView(
+        anchor - frac * (cur.count / factor),
+        cur.count / factor,
+        total,
+      );
+      viewRef.current = next;
+      setView(next);
+    };
+    const active = new Map<number, { x: number; y: number }>();
+    let pinch: {
+      dist: number;
+      view: { start: number; count: number };
+    } | null = null;
+    const track = (e: TouchEvent) => {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        active.set(t.identifier, { x: t.clientX, y: t.clientY });
+      }
+    };
+    // Gesto de un dedo, desambiguado por dirección: hasta mover ~8px
+    // no se decide. Horizontal = crosshair, vertical = scroll de la
+    // hoja (se apaga el crosshair y no se hace preventDefault para que
+    // el navegador deslice la información de abajo).
+    let gesture: "undecided" | "crosshair" | "scroll" | "pinch" | null =
+      null;
+    let startPt: { x: number; y: number } | null = null;
+    const onTouchStart = (e: TouchEvent) => {
+      track(e);
+      if (active.size === 1) {
+        // Un dedo: crosshair en la vela más cercana, sin mover nada.
+        // Si el dedo luego se va en vertical, el gesto pasa a scroll.
+        const [t] = [...active.values()];
+        gesture = "undecided";
+        startPt = { x: t.x, y: t.y };
+        crossRef.current = fracAt(t.x);
+        setCrossFrac(crossRef.current);
+      } else if (active.size === 2) {
+        // Segundo dedo: se cancela el crosshair y entra el pinch.
+        gesture = "pinch";
+        startPt = null;
+        crossRef.current = null;
+        setCrossFrac(null);
+        const [a, b] = [...active.values()];
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        if (dist > 0) {
+          pinch = {
+            dist,
+            view: viewRef.current ?? { start: 0, count: candles.length },
+          };
+        }
+      }
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      track(e);
+      if (active.size === 1) {
+        const [t] = [...active.values()];
+        if (gesture === "undecided" && startPt) {
+          const dx = t.x - startPt.x;
+          const dy = t.y - startPt.y;
+          if (Math.max(Math.abs(dx), Math.abs(dy)) <= 8) return;
+          if (Math.abs(dy) > Math.abs(dx)) {
+            // Vertical: es scroll de la hoja. Se apaga el crosshair
+            // y NO se hace preventDefault: el gesto lo maneja el
+            // navegador para deslizar la información de abajo.
+            gesture = "scroll";
+            crossRef.current = null;
+            setCrossFrac(null);
+            return;
+          }
+          gesture = "crosshair";
+        }
+        if (gesture === "scroll") return;
+        // Horizontal (crosshair): la línea y la cajita siguen a la
+        // vela más cercana. preventDefault solo aquí, para que el
+        // navegador no haga pan horizontal mientras se arrastra.
+        e.preventDefault();
+        crossRef.current = fracAt(t.x);
+        setCrossFrac(crossRef.current);
+        return;
+      }
+      if (active.size === 2 && pinch) {
+        // Solo con dos dedos: se cancela el zoom/scroll del navegador
+        // para que el gesto lo maneje la gráfica.
+        e.preventDefault();
+        const [a, b] = [...active.values()];
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        if (dist <= 0 || pinch.dist <= 0) return;
+        const frac = fracAt((a.x + b.x) / 2);
+        const anchor = pinch.view.start + frac * pinch.view.count;
+        const newCount = pinch.view.count / (dist / pinch.dist);
+        const next = clampCandleView(
+          anchor - frac * newCount,
+          newCount,
+          candles.length,
+        );
+        viewRef.current = next;
+        setView(next);
+      }
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        active.delete(e.changedTouches[i].identifier);
+      }
+      if (active.size < 2) pinch = null;
+      if (active.size === 1) {
+        // Queda un dedo tras el pinch: el gesto vuelve a estar sin
+        // decidir, desde la posición de ese dedo.
+        const [t] = [...active.values()];
+        gesture = "undecided";
+        startPt = { x: t.x, y: t.y };
+      } else if (active.size === 0) {
+        gesture = null;
+        startPt = null;
+        crossRef.current = null;
+        setCrossFrac(null);
+      }
+    };
+    const onMouseMove = (e: MouseEvent) => {
+      crossRef.current = fracAt(e.clientX);
+      setCrossFrac(crossRef.current);
+    };
+    const onMouseLeave = () => {
+      crossRef.current = null;
+      setCrossFrac(null);
+    };
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      zoomAt(fracAt(e.clientX), Math.exp(-e.deltaY * 0.0015));
+    };
+    const onDblClick = () => {
+      viewRef.current = null;
+      setView(null);
+    };
+    canvas.addEventListener("touchstart", onTouchStart, { passive: true });
+    canvas.addEventListener("touchmove", onTouchMove, { passive: false });
+    canvas.addEventListener("touchend", onTouchEnd);
+    canvas.addEventListener("touchcancel", onTouchEnd);
+    canvas.addEventListener("mousemove", onMouseMove);
+    canvas.addEventListener("mouseleave", onMouseLeave);
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+    canvas.addEventListener("dblclick", onDblClick);
+    return () => {
+      canvas.removeEventListener("touchstart", onTouchStart);
+      canvas.removeEventListener("touchmove", onTouchMove);
+      canvas.removeEventListener("touchend", onTouchEnd);
+      canvas.removeEventListener("touchcancel", onTouchEnd);
+      canvas.removeEventListener("mousemove", onMouseMove);
+      canvas.removeEventListener("mouseleave", onMouseLeave);
+      canvas.removeEventListener("wheel", onWheel);
+      canvas.removeEventListener("dblclick", onDblClick);
+    };
+  }, [candles.length]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      style={{
+        width: "100%",
+        height: "100%",
+        display: "block",
+        // El canvas maneja su propio pinch y el crosshair horizontal,
+        // pero el gesto vertical es el scroll de la hoja: "pan-y"
+        // deja que el navegador deslice la información de abajo y
+        // solo bloquea el pan horizontal (que lo maneja el crosshair).
+        // Con "none" el navegador nunca recibía el scroll y la hoja
+        // no se podía bajar con el dedo sobre la gráfica.
+        touchAction: "pan-y",
+      }}
+    />
+  );
+}
+
+// ─── Gráfica de tensión ───────────────────────────────────────────────────────
+function generateWave(points: number, amp: number, bias: number): number[] {
+  const data: number[] = [];
+  let val = bias;
+  for (let i = 0; i < points; i++) {
+    val += (Math.random() - 0.5) * amp * 0.09;
+    val += (bias - val) * 0.035;
+    val = Math.max(bias - amp * 1.2, Math.min(bias + amp * 1.2, val));
+    data.push(val);
+  }
+  return data;
+}
+
+function computeParams(
+  topId: string,
+  botId: string,
+  rates: Record<string, number>,
+) {
+  if (topId === botId) {
+    return { topBias: 0.012, botBias: -0.012, topAmp: 0.004, botAmp: 0.004 };
+  }
+  // valor en USD de cada activo (para calcular relative tension)
+  const vTop = FOREX_IDS.has(topId) ? 1 / rates[topId] : (rates[topId] ?? 1);
+  const vBot = FOREX_IDS.has(botId) ? 1 / rates[botId] : (rates[botId] ?? 1);
+  const total = vTop + vBot;
+  const shareTop = vTop / total;
+  const shareBot = vBot / total;
+  const maxDisp = 0.2;
+  const minDisp = 0.04;
+  let topBias = minDisp + (1 - shareTop) * maxDisp;
+  let botBias = -(minDisp + (1 - shareBot) * maxDisp);
+  return {
+    topBias,
+    botBias,
+    topAmp: VOLATILITY[topId] ?? 0.02,
+    botAmp: VOLATILITY[botId] ?? 0.02,
+  };
+}
+
+function TensionChart({
+  topId,
+  bottomId,
+  rates,
+  onOpenCandles,
+}: {
+  topId: string;
+  bottomId: string;
+  rates: Record<string, number>;
+  onOpenCandles?: () => void;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const dataRef = useRef<any>(null);
+  const frameRef = useRef(0);
+  const animRef = useRef<number>(0);
+  const hoverRef = useRef<any>(null);
+  const transRef = useRef<any>({ active: false });
+
+  const initData = useCallback(
+    (tId: string, bId: string, r: Record<string, number>) => {
+      const p = computeParams(tId, bId, r);
+      return {
+        ...p,
+        top: generateWave(120, p.topAmp, p.topBias),
+        bot: generateWave(120, p.botAmp, p.botBias),
+      };
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const next = initData(topId, bottomId, rates);
+    if (!dataRef.current) {
+      dataRef.current = next;
+      return;
+    }
+    const from = dataRef.current;
+    transRef.current = { active: true, from, to: next, alpha: 0 };
+    const start = performance.now();
+    function fade(now: number) {
+      const t = Math.min((now - start) / 800, 1);
+      const ease = t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
+      transRef.current.alpha = ease;
+      if (t < 1) requestAnimationFrame(fade);
+      else {
+        dataRef.current = next;
+        transRef.current = { active: false };
+      }
+    }
+    requestAnimationFrame(fade);
+  }, [topId, bottomId, rates]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d")!;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = canvas.offsetWidth * dpr;
+    canvas.height = canvas.offsetHeight * dpr;
+    ctx.scale(dpr, dpr);
+    if (!dataRef.current) dataRef.current = initData(topId, bottomId, rates);
+
+    function evolve(d: any) {
+      d.top.shift();
+      let t = d.top[d.top.length - 1];
+      t += (Math.random() - 0.5) * d.topAmp * 0.09;
+      t += (d.topBias - t) * 0.035;
+      t = Math.max(
+        d.topBias - d.topAmp * 1.2,
+        Math.min(d.topBias + d.topAmp * 1.2, t),
+      );
+      d.top.push(t);
+      d.bot.shift();
+      let b = d.bot[d.bot.length - 1];
+      b += (Math.random() - 0.5) * d.botAmp * 0.09;
+      b += (d.botBias - b) * 0.035;
+      b = Math.max(
+        d.botBias - d.botAmp * 1.2,
+        Math.min(d.botBias + d.botAmp * 1.2, b),
+      );
+      d.bot.push(b);
+    }
+
+    function drawScene(
+      ctx: CanvasRenderingContext2D,
+      cW: number,
+      cH: number,
+      d: any,
+      alpha: number,
+    ) {
+      const n = d.top.length;
+      const mid = cH * 0.5;
+      const sc = cH * 0.9;
+      const toX = (i: number) => (i / (n - 1)) * cW;
+      const toY = (v: number) => mid - v * sc;
+      ctx.globalAlpha = alpha;
+
+      // cuadrícula
+      ctx.save();
+      ctx.strokeStyle = "rgba(255,255,255,0.020)";
+      ctx.lineWidth = 0.5;
+      for (let c = 1; c < 6; c++) {
+        ctx.beginPath();
+        ctx.moveTo((c / 6) * cW, 0);
+        ctx.lineTo((c / 6) * cW, cH);
+        ctx.stroke();
+      }
+      for (let r = 1; r < 6; r++) {
+        ctx.beginPath();
+        ctx.moveTo(0, (r / 6) * cH);
+        ctx.lineTo(cW, (r / 6) * cH);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // línea central
+      ctx.save();
+      ctx.strokeStyle = "rgba(255,255,255,0.18)";
+      ctx.lineWidth = 0.6;
+      ctx.setLineDash([4, 10]);
+      ctx.beginPath();
+      ctx.moveTo(0, mid);
+      ctx.lineTo(cW, mid);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // TOP — opacidad dinámica (campo magnético)
+      const topDistNorm = Math.min(Math.abs(d.topBias) / 0.2, 1);
+      const topOpacity = 0.3 + topDistNorm * 0.55;
+      ctx.beginPath();
+      ctx.moveTo(toX(0), toY(d.top[0]));
+      for (let i = 1; i < n; i++) ctx.lineTo(toX(i), toY(d.top[i]));
+      ctx.strokeStyle = `rgba(200,200,200,${topOpacity})`;
+      ctx.lineWidth = 1.5;
+      ctx.lineJoin = "round";
+      ctx.stroke();
+
+      // BOT — azul petróleo con fill
+      const botDistNorm = Math.min(Math.abs(d.botBias) / 0.2, 1);
+      const botOpacity = 0.3 + botDistNorm * 0.6;
+      const gBot = ctx.createLinearGradient(0, mid, 0, cH);
+      gBot.addColorStop(0, "rgba(30,80,120,0.00)");
+      gBot.addColorStop(1, `rgba(30,80,120,${botOpacity * 0.45})`);
+      ctx.beginPath();
+      ctx.moveTo(toX(0), mid);
+      for (let j = 0; j < n; j++) ctx.lineTo(toX(j), toY(d.bot[j]));
+      ctx.lineTo(toX(n - 1), mid);
+      ctx.closePath();
+      ctx.fillStyle = gBot;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(toX(0), toY(d.bot[0]));
+      for (let j = 1; j < n; j++) ctx.lineTo(toX(j), toY(d.bot[j]));
+      ctx.strokeStyle = `rgba(30,100,160,${botOpacity})`;
+      ctx.lineWidth = 1.5;
+      ctx.lineJoin = "round";
+      ctx.stroke();
+
+      // pulso
+      const pulse = (Math.sin(frameRef.current * 0.07) + 1) / 2;
+      const lx = toX(n - 1);
+      const ly = toY(d.top[n - 1]);
+      ctx.beginPath();
+      ctx.arc(lx, ly, 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(200,200,200,${topOpacity})`;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(lx, ly, 4 + pulse * 3, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(200,200,200,${0.07 - pulse * 0.06})`;
+      ctx.fill();
+
+      // hover
+      if (hoverRef.current) {
+        const hx = hoverRef.current.x;
+        const hi = hoverRef.current.index;
+        ctx.save();
+        ctx.strokeStyle = "rgba(255,255,255,0.07)";
+        ctx.lineWidth = 0.75;
+        ctx.setLineDash([2, 6]);
+        ctx.beginPath();
+        ctx.moveTo(hx, 0);
+        ctx.lineTo(hx, cH);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(hx, toY(d.top[hi]), 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(200,200,200,${topOpacity})`;
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(hx, toY(d.bot[hi]), 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(30,100,160,${botOpacity})`;
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function tick() {
+      frameRef.current++;
+      const c = canvasRef.current;
+      if (!c) return;
+      const cW = c.width / dpr;
+      const cH = c.height / dpr;
+      ctx.clearRect(0, 0, cW, cH);
+      if (transRef.current.active) {
+        drawScene(
+          ctx,
+          cW,
+          cH,
+          transRef.current.from,
+          1 - transRef.current.alpha,
+        );
+        drawScene(ctx, cW, cH, transRef.current.to, transRef.current.alpha);
+      } else if (dataRef.current) {
+        if (frameRef.current % 2 === 0) evolve(dataRef.current);
+        drawScene(ctx, cW, cH, dataRef.current, 1);
+      }
+      // barrita igual a la de RelativeStrengthChart: abre las velas.
+      // Va arriba del panel (no abajo) para que permanezca en el mismo
+      // lugar aunque la curva suba y baje.
+      if (topId !== bottomId && onOpenCandles) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(cW / 2 - 20, 10);
+        ctx.lineTo(cW / 2 + 20, 10);
+        ctx.strokeStyle = "rgba(255,255,255,0.18)";
+        ctx.lineWidth = 3;
+        ctx.lineCap = "butt";
+        ctx.stroke();
+        ctx.restore();
+      }
+      animRef.current = requestAnimationFrame(tick);
+    }
+    tick();
+    return () => cancelAnimationFrame(animRef.current);
+  }, [topId, bottomId]);
+
+  function onMove(e: any) {
+    const c = canvasRef.current;
+    if (!c || !dataRef.current) return;
+    const rect = c.getBoundingClientRect();
+    const cx = e.touches ? e.touches[0].clientX : e.clientX;
+    const x = cx - rect.left;
+    const n = dataRef.current.top.length;
+    hoverRef.current = {
+      x,
+      index: Math.max(
+        0,
+        Math.min(n - 1, Math.round((x / rect.width) * (n - 1))),
+      ),
+    };
+  }
+
+  return (
+    <canvas
+      ref={canvasRef}
+      onMouseMove={onMove}
+      onMouseLeave={() => {
+        hoverRef.current = null;
+      }}
+      onTouchMove={onMove}
+      onTouchEnd={() => {
+        hoverRef.current = null;
+      }}
+      onClick={(e) => {
+        if (topId === bottomId || !onOpenCandles) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        if (
+          y <= 28 &&
+          x >= rect.width / 2 - 28 &&
+          x <= rect.width / 2 + 28
+        ) {
+          onOpenCandles();
+        }
+      }}
+      style={{
+        width: "100%",
+        height: "100%",
+        display: "block",
+        cursor: "crosshair",
+      }}
+    />
+  );
+}
+
+function RelativeStrengthChart({
+  topId,
+  bottomId,
+  rates,
+}: {
+  topId: string;
+  bottomId: string;
+  rates: Record<string, number>;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const dataRef = useRef<{ topBias: number; botBias: number } | null>(null);
+  const frameRef = useRef(0);
+  const animRef = useRef<number>(0);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const transRef = useRef<{
+    active: boolean;
+    from?: { topBias: number; botBias: number };
+    to?: { topBias: number; botBias: number };
+    alpha: number;
+  }>({ active: false, alpha: 0 });
+
+  useEffect(() => {
+    if (topId === bottomId && panelOpen) {
+      setPanelOpen(false);
+    }
+  }, [topId, bottomId, panelOpen]);
+
+  useEffect(() => {
+    const next = computeParams(topId, bottomId, rates);
+    if (!dataRef.current) {
+      dataRef.current = next;
+      return;
+    }
+
+    const from = dataRef.current;
+    transRef.current = { active: true, from, to: next, alpha: 0 };
+    const start = performance.now();
+
+    function fade(now: number) {
+      const t = Math.min((now - start) / 800, 1);
+      const ease = t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
+      transRef.current.alpha = ease;
+      if (t < 1) {
+        requestAnimationFrame(fade);
+      } else {
+        dataRef.current = next;
+        transRef.current = { active: false, alpha: 0 };
+      }
+    }
+
+    requestAnimationFrame(fade);
+  }, [topId, bottomId, rates]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d")!;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = canvas.offsetWidth * dpr;
+    canvas.height = canvas.offsetHeight * dpr;
+    ctx.scale(dpr, dpr);
+    if (!dataRef.current)
+      dataRef.current = computeParams(topId, bottomId, rates);
+
+    function drawLine(
+      ctx: CanvasRenderingContext2D,
+      cW: number,
+      cH: number,
+      data: { topBias: number; botBias: number },
+      alpha: number,
+    ) {
+      const volTop = VOLATILITY[topId] ?? 0.03;
+      const volBot = VOLATILITY[bottomId] ?? 0.03;
+      const combinedVol = (volTop + volBot) / 2;
+
+      let level: "LOW" | "MEDIUM" | "HIGH";
+      if (combinedVol >= 0.06) {
+        level = "HIGH";
+      } else if (combinedVol >= 0.025) {
+        level = "MEDIUM";
+      } else {
+        level = "LOW";
+      }
+
+      if (topId === bottomId) {
+        level = "LOW";
+      }
+
+      // LOW: línea completamente plana — sin Math.sin, solo una línea recta
+      if (level === "LOW") {
+        ctx.beginPath();
+        ctx.moveTo(0, cH / 2);
+        ctx.lineTo(cW, cH / 2);
+        ctx.strokeStyle = "rgba(200,200,200,0.55)";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      } else {
+        // MEDIUM y HIGH usan seno pero con amplitud fija
+        const amp = level === "HIGH" ? cH * 0.35 : cH * 0.18;
+        const freq = level === "HIGH" ? 0.04 : 0.025;
+        ctx.beginPath();
+        for (let x = 0; x <= cW; x++) {
+          const y = cH / 2 + Math.sin((x + frameRef.current * 1.2) * freq) * amp;
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = "rgba(200,200,200,0.55)";
+        ctx.lineWidth = 1.2;
+        ctx.lineJoin = "round";
+        ctx.stroke();
+      }
+    }
+
+    function drawPanel(cW: number, cH: number) {
+      const sectionW = cW / 3;
+      const padding = 12;
+      const graphTop = 0;
+      const graphBottom = cH;
+      const panelH = graphBottom - graphTop;
+      const midY = (graphBottom - graphTop) / 2 + graphTop;
+      const references = [
+        { label: "LOW", amplitude: 0, frequency: 0 },
+        { label: "MEDIUM", amplitude: cH * 0.09, frequency: 0.025 },
+        { label: "HIGH", amplitude: cH * 0.175, frequency: 0.04 },
+      ];
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, cW, graphBottom);
+      ctx.clip();
+
+      references.forEach((reference, index) => {
+        const left = index * sectionW;
+        const right = left + sectionW;
+        const drawLeft = left + padding;
+        const drawRight = right - padding;
+        ctx.beginPath();
+
+        if (reference.label === "LOW") {
+          ctx.moveTo(drawLeft, midY);
+          ctx.lineTo(drawRight, midY);
+        } else {
+          for (let x = drawLeft; x <= drawRight; x++) {
+            const localX = x - drawLeft;
+            const y =
+              midY +
+              Math.sin(
+                (localX + frameRef.current * 1.2) * reference.frequency,
+              ) *
+                reference.amplitude;
+            if (x === left) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+        }
+
+        ctx.strokeStyle = "rgba(200,200,200,0.55)";
+        ctx.lineWidth = 1.2;
+        ctx.lineJoin = "round";
+        ctx.stroke();
+      });
+
+      ctx.restore();
+
+      references.forEach((reference, index) => {
+        ctx.fillStyle = "rgba(255,255,255,0.35)";
+        ctx.font = "8px monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "bottom";
+        ctx.fillText(
+          reference.label,
+          index * sectionW + sectionW / 2,
+          graphBottom - 12,
+        );
+      });
+
+      ctx.fillStyle = "rgba(255,255,255,0.35)";
+      ctx.font = "12px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("X", cW - 14, 14);
+    }
+
+    function drawHandle(cW: number, cH: number) {
+      const handleWidth = 40;
+      ctx.beginPath();
+      ctx.moveTo(cW / 2 - handleWidth / 2, cH - 10);
+      ctx.lineTo(cW / 2 + handleWidth / 2, cH - 10);
+      ctx.strokeStyle = "rgba(255,255,255,0.18)";
+      ctx.lineWidth = 3;
+      ctx.lineCap = "butt";
+      ctx.stroke();
+    }
+
+    function tick() {
+      frameRef.current++;
+      const c = canvasRef.current;
+      if (!c) return;
+      const cW = c.width / dpr;
+      const cH = c.height / dpr;
+      ctx.clearRect(0, 0, cW, cH);
+
+      const showPanel = panelOpen && topId !== bottomId;
+      if (showPanel) {
+        drawPanel(cW, cH);
+      } else {
+        if (
+          transRef.current.active &&
+          transRef.current.from &&
+          transRef.current.to
+        ) {
+          const from = transRef.current.from;
+          const to = transRef.current.to;
+          const alpha = transRef.current.alpha;
+          drawLine(ctx, cW, cH, from, 1 - alpha);
+          drawLine(ctx, cW, cH, to, alpha);
+        } else if (dataRef.current) {
+          drawLine(ctx, cW, cH, dataRef.current, 1);
+        }
+
+        if (topId !== bottomId) {
+          drawHandle(cW, cH);
+        }
+      }
+
+      animRef.current = requestAnimationFrame(tick);
+    }
+
+    tick();
+    return () => cancelAnimationFrame(animRef.current);
+  }, [topId, bottomId, rates, panelOpen]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      onClick={(event) => {
+        if (topId === bottomId) {
+          setPanelOpen(false);
+          return;
+        }
+
+        const rect = event.currentTarget.getBoundingClientRect();
+        const x = event.clientX - rect.left;
+        const y = event.clientY - rect.top;
+
+        if (panelOpen) {
+          if (x >= rect.width - 36 && y <= 36) {
+            setPanelOpen(false);
+          }
+          return;
+        }
+
+        const handleCenter = rect.width / 2;
+        if (
+          y >= rect.height - 28 &&
+          x >= handleCenter - 28 &&
+          x <= handleCenter + 28
+        ) {
+          setPanelOpen(true);
+        }
+      }}
+      style={{
+        width: "100%",
+        height: "100%",
+        display: "block",
+      }}
+    />
+  );
+}
+
+// ─── Asset icon ───────────────────────────────────────────────────────────────
+function AssetIcon({ asset, size = 18 }: { asset: any; size?: number }) {
+  if (!asset) return null;
+  if (asset.symbol)
+    return (
+      <span
+        style={{
+          fontSize: size * 0.8,
+          color: asset.color || "#fff",
+          lineHeight: 1,
+        }}
+      >
+        {asset.symbol}
+      </span>
+    );
+  return <span style={{ fontSize: size, lineHeight: 1 }}>{asset.flag}</span>;
+}
+
+// ─── Currency Pill ────────────────────────────────────────────────────────────
+// Single-line pill (icon + asset name + ▾), exactly as before: the
+// "reference" / "comparison" words are NOT inside the pill — they sit
+// straddling its bottom border (see the TENSION header).
+function CurrencyPill({
+  asset,
+  onClick,
+}: {
+  asset: any;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      style={{
+        display: "inline-flex",
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        background: "rgba(255,255,255,0.05)",
+        border: "1px solid rgba(255,255,255,0.08)",
+        borderRadius: 20,
+        padding: "6px 12px",
+        cursor: "pointer",
+        color: "#fff",
+        fontFamily: "monospace",
+        fontSize: 11,
+        letterSpacing: "0.1em",
+      }}
+    >
+      <span
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 6,
+        }}
+      >
+        <AssetIcon asset={asset} size={15} />
+        <span style={{ opacity: 0.78 }}>{asset.label}</span>
+        <span style={{ opacity: 0.22, fontSize: 9 }}>▾</span>
+      </span>
+    </button>
+  );
+}
+
+// ─── Favorites bar ────────────────────────────────────────────────────────────
+function FavoritesBar({
+  favorites,
+  selected,
+  onSelect,
+  onOpenCatalog,
+}: {
+  favorites: string[];
+  selected: string;
+  onSelect: (id: string) => void;
+  onOpenCatalog: () => void;
+}) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        gap: 4,
+        justifyContent: "center",
+        alignItems: "center",
+      }}
+    >
+      {favorites.map((id) => {
+        const asset = getAsset(id);
+        const active = id === selected;
+        return (
+          <button
+            key={id}
+            onClick={() => onSelect(id)}
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              gap: 3,
+              background: active
+                ? "rgba(255,255,255,0.07)"
+                : "rgba(255,255,255,0.03)",
+              border: active
+                ? "1px solid rgba(255,255,255,0.18)"
+                : "1px solid rgba(255,255,255,0.07)",
+              borderRadius: 12,
+              padding: "7px 5px",
+              cursor: "pointer",
+              minWidth: 44,
+              transition: "all 0.18s",
+            }}
+          >
+            <AssetIcon asset={asset} size={18} />
+            <span
+              style={{
+                fontFamily: "monospace",
+                fontSize: 7.5,
+                color: active
+                  ? "rgba(255,255,255,0.70)"
+                  : "rgba(255,255,255,0.30)",
+                letterSpacing: "0.06em",
+              }}
+            >
+              {asset.label}
+            </span>
+          </button>
+        );
+      })}
+      <button
+        onClick={onOpenCatalog}
+        style={{
+          width: 44,
+          height: 44,
+          borderRadius: 12,
+          background: "rgba(255,255,255,0.02)",
+          border: "1px dashed rgba(255,255,255,0.12)",
+          cursor: "pointer",
+          color: "rgba(255,255,255,0.28)",
+          fontSize: 20,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          transition: "all 0.18s",
+          flexShrink: 0,
+        }}
+      >
+        +
+      </button>
+    </div>
+  );
+}
+
+// ─── Catalog sheet ────────────────────────────────────────────────────────────
+const TABS = Object.keys(CATALOG);
+
+function CatalogSheet({
+  favorites,
+  onToggle,
+  onClose,
+}: {
+  favorites: string[];
+  onToggle: (id: string) => void;
+  onClose: () => void;
+}) {
+  const [activeTab, setActiveTab] = useState("Currencies");
+  const [query, setQuery] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setTimeout(() => inputRef.current?.focus(), 200);
+  }, []);
+
+  const isSearching = query.trim().length > 0;
+  const filtered = isSearching
+    ? ALL_ASSETS.filter(
+        (a) =>
+          a.label.toLowerCase().includes(query.toLowerCase()) ||
+          a.name.toLowerCase().includes(query.toLowerCase()),
+      )
+    : CATALOG[activeTab];
+
+  return (
+    <>
+      <div
+        onClick={onClose}
+        style={{
+          position: "fixed",
+          inset: 0,
+          background: "rgba(0,0,0,0.65)",
+          zIndex: 40,
+        }}
+      />
+      <div
+        style={{
+          position: "fixed",
+          bottom: 0,
+          left: "50%",
+          transform: "translateX(-50%)",
+          width: "100%",
+          maxWidth: 480,
+          background: "#0d0d0d",
+          borderTop: "1px solid rgba(255,255,255,0.07)",
+          borderRadius: "20px 20px 0 0",
+          zIndex: 50,
+          maxHeight: "78vh",
+          display: "flex",
+          flexDirection: "column",
+          animation: "slideUp 0.28s cubic-bezier(0.4,0,0.2,1)",
+        }}
+      >
+        {/* handle */}
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "center",
+            padding: "12px 0 8px",
+          }}
+        >
+          <div
+            style={{
+              width: 36,
+              height: 3.5,
+              borderRadius: 2,
+              background: "rgba(255,255,255,0.14)",
+            }}
+          />
+        </div>
+
+        {/* search */}
+        <div style={{ padding: "0 16px 12px" }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              background: "rgba(255,255,255,0.05)",
+              border: "1px solid rgba(255,255,255,0.07)",
+              borderRadius: 12,
+              padding: "9px 12px",
+            }}
+          >
+            <span style={{ fontSize: 13, opacity: 0.3 }}>⌕</span>
+            <input
+              ref={inputRef}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="search asset..."
+              style={{
+                flex: 1,
+                background: "none",
+                border: "none",
+                outline: "none",
+                color: "#fff",
+                fontFamily: "monospace",
+                fontSize: 12,
+                letterSpacing: "0.08em",
+              }}
+            />
+            {query && (
+              <button
+                onClick={() => setQuery("")}
+                style={{
+                  background: "none",
+                  border: "none",
+                  cursor: "pointer",
+                  color: "rgba(255,255,255,0.3)",
+                  fontSize: 13,
+                }}
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* tabs */}
+        {!isSearching && (
+          <div
+            style={{
+              display: "flex",
+              padding: "0 16px",
+              gap: 4,
+              marginBottom: 4,
+            }}
+          >
+            {TABS.map((tab) => (
+              <button
+                key={tab}
+                onClick={() => setActiveTab(tab)}
+                style={{
+                  flex: 1,
+                  padding: "7px 0",
+                  background:
+                    activeTab === tab
+                      ? "rgba(255,255,255,0.06)"
+                      : "transparent",
+                  border:
+                    activeTab === tab
+                      ? "1px solid rgba(255,255,255,0.10)"
+                      : "1px solid transparent",
+                  borderRadius: 8,
+                  cursor: "pointer",
+                  color:
+                    activeTab === tab
+                      ? "rgba(255,255,255,0.85)"
+                      : "rgba(255,255,255,0.28)",
+                  fontFamily: "monospace",
+                  fontSize: 9.5,
+                  letterSpacing: "0.1em",
+                  transition: "all 0.15s",
+                }}
+              >
+                {tab}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* list */}
+        <div style={{ overflowY: "auto", flex: 1, padding: "4px 16px 36px" }}>
+          {filtered.length === 0 && (
+            <div
+              style={{
+                textAlign: "center",
+                padding: "32px 0",
+                color: "rgba(255,255,255,0.18)",
+                fontFamily: "monospace",
+                fontSize: 11,
+                letterSpacing: "0.1em",
+              }}
+            >
+              no results
+            </div>
+          )}
+          {filtered.map((asset: any) => {
+            const active = favorites.includes(asset.id);
+            return (
+              <button
+                key={asset.id}
+                onClick={() => onToggle(asset.id)}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  width: "100%",
+                  padding: "13px 2px",
+                  background: "none",
+                  border: "none",
+                  borderBottom: "1px solid rgba(255,255,255,0.04)",
+                  cursor: "pointer",
+                  color: "#fff",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                  <div
+                    style={{
+                      width: 36,
+                      height: 36,
+                      borderRadius: "50%",
+                      background: "rgba(255,255,255,0.04)",
+                      border: "1px solid rgba(255,255,255,0.07)",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <AssetIcon asset={asset} size={18} />
+                  </div>
+                  <div style={{ textAlign: "left" }}>
+                    <div
+                      style={{
+                        fontFamily: "monospace",
+                        fontSize: 12,
+                        letterSpacing: "0.09em",
+                      }}
+                    >
+                      {asset.label}
+                    </div>
+                    <div
+                      style={{
+                        fontFamily: "monospace",
+                        fontSize: 9,
+                        opacity: 0.28,
+                        marginTop: 2,
+                        letterSpacing: "0.06em",
+                      }}
+                    >
+                      {asset.name}
+                    </div>
+                  </div>
+                </div>
+                <div
+                  style={{
+                    width: 24,
+                    height: 24,
+                    borderRadius: "50%",
+                    background: active
+                      ? "rgba(255,255,255,0.88)"
+                      : "rgba(255,255,255,0.05)",
+                    border: active
+                      ? "none"
+                      : "1px solid rgba(255,255,255,0.14)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                    transition: "all 0.2s",
+                  }}
+                >
+                  {active ? (
+                    <span style={{ color: "#000", fontSize: 11 }}>✓</span>
+                  ) : (
+                    <span
+                      style={{ color: "rgba(255,255,255,0.3)", fontSize: 16 }}
+                    >
+                      +
+                    </span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </>
+  );
+}
+
+// ─── Currency selector (desde favoritos) ──────────────────────────────────────
+function CurrencySelector({
+  which,
+  favorites,
+  onSelect,
+  onCancel,
+}: {
+  which: string;
+  favorites: string[];
+  onSelect: (a: any) => void;
+  onCancel: () => void;
+}) {
+  const assets = favorites.map(getAsset);
+  return (
+    <>
+      <div
+        onClick={onCancel}
+        style={{
+          position: "fixed",
+          inset: 0,
+          background: "rgba(0,0,0,0.65)",
+          zIndex: 40,
+        }}
+      />
+      <div
+        style={{
+          position: "fixed",
+          bottom: 0,
+          left: "50%",
+          transform: "translateX(-50%)",
+          width: "100%",
+          maxWidth: 480,
+          background: "#0d0d0d",
+          borderTop: "1px solid rgba(255,255,255,0.07)",
+          borderRadius: "20px 20px 0 0",
+          zIndex: 50,
+          padding: "16px 16px 40px",
+          animation: "slideUp 0.25s cubic-bezier(0.4,0,0.2,1)",
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "center",
+            marginBottom: 14,
+          }}
+        >
+          <div
+            style={{
+              width: 36,
+              height: 3.5,
+              borderRadius: 2,
+              background: "rgba(255,255,255,0.14)",
+            }}
+          />
+        </div>
+        <p
+          style={{
+            fontFamily: "monospace",
+            fontSize: 8.5,
+            letterSpacing: "0.2em",
+            color: "rgba(255,255,255,0.18)",
+            marginBottom: 16,
+            textAlign: "center",
+            textTransform: "uppercase",
+          }}
+        >
+          {which === "top" ? "reference" : "compare with"}
+        </p>
+        {assets.map((a: any) => (
+          <button
+            key={a.id}
+            onClick={() => onSelect(a)}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 14,
+              width: "100%",
+              background: "rgba(255,255,255,0.02)",
+              border: "1px solid rgba(255,255,255,0.05)",
+              borderRadius: 12,
+              padding: "13px 16px",
+              marginBottom: 7,
+              cursor: "pointer",
+              color: "#fff",
+              fontFamily: "monospace",
+            }}
+          >
+            <div
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: "50%",
+                background: "rgba(255,255,255,0.04)",
+                border: "1px solid rgba(255,255,255,0.07)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <AssetIcon asset={a} size={18} />
+            </div>
+            <div>
+              <div style={{ fontSize: 12, letterSpacing: "0.09em" }}>
+                {a.label}
+              </div>
+              <div style={{ fontSize: 8.5, opacity: 0.25, marginTop: 2 }}>
+                {a.name}
+              </div>
+            </div>
+          </button>
+        ))}
+        <button
+          onClick={onCancel}
+          style={{
+            marginTop: 8,
+            width: "100%",
+            background: "none",
+            border: "none",
+            color: "rgba(255,255,255,0.12)",
+            fontFamily: "monospace",
+            fontSize: 9.5,
+            letterSpacing: "0.12em",
+            cursor: "pointer",
+            padding: "10px",
+          }}
+        >
+          cancel
+        </button>
+      </div>
+    </>
+  );
+}
+
+// ─── App ──────────────────────────────────────────────────────────────────────
+export default function LensApp() {
+  const [favorites, setFavorites] = useState<string[]>(() => {
+    try {
+      return (
+        JSON.parse(localStorage.getItem("lens_favorites") || "null") ||
+        DEFAULT_FAVORITES
+      );
+    } catch {
+      return DEFAULT_FAVORITES;
+    }
+  });
+
+  const [topAsset, setTopAsset] = useState(() => getAsset(favorites[0]));
+  const [bottomAsset, setBottomAsset] = useState(() =>
+    getAsset(favorites[1] ?? favorites[0]),
+  );
+  const [expanded, setExpanded] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  const [selectingFor, setSelectingFor] = useState<string | null>(null);
+  const [showCatalog, setShowCatalog] = useState(false);
+  const [rates, setRates] = useState<Record<string, number>>(DEFAULT_RATES);
+  const [live, setLive] = useState(false);
+  const [inputValue, setInputValue] = useState("");
+  // Velas: expansión de ASSET VALUE RELATION (ver sección TENSIÓN)
+  const [candleOpen, setCandleOpen] = useState(false);
+  const [candleRange, setCandleRange] = useState<CandleRange>("All");
+  const [candles, setCandles] = useState<Candle[]>([]);
+  const [candleStatus, setCandleStatus] = useState<CandleStatus>("loading");
+  const [candleRetry, setCandleRetry] = useState(0);
+  // Datos clave y técnicos de la hoja: CoinGecko (market cap, volumen
+  // 24h, ATH, supply) y velas diarias del par para los indicadores.
+  const [cgData, setCgData] = useState<CgRow | undefined>(undefined);
+  const [techCandles, setTechCandles] = useState<Candle[]>([]);
+  const [showTechDetail, setShowTechDetail] = useState(false);
+  // Serie completa para el cambio de "todo el tiempo", independiente del rango
+
+  const rawAmount = parseFloat(inputValue.replace(/,/g, "")) || 0;
+
+  useEffect(() => {
+    setTimeout(() => setMounted(true), 80);
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("lens_favorites", JSON.stringify(favorites));
+    } catch {}
+  }, [favorites]);
+
+  useEffect(() => {
+    function fetchPrices() {
+      fetch(API_URL)
+        .then((r) => r.json())
+        .then((data) => {
+          setRates(buildRates(data));
+          setLive(true);
+        })
+        .catch((e) => console.error(e));
+    }
+    fetchPrices();
+    const interval = setInterval(fetchPrices, 30000);
+    return () => clearInterval(interval);
+  }, []);
+
+  // Historial de velas: solo cuando la expansión está abierta en TENSIÓN.
+  // rates no va en las dependencias a propósito: las velas históricas no se
+  // recalculan cada 30 s cuando se refrescan los precios en vivo.
+  useEffect(() => {
+    if (!expanded || !candleOpen) return;
+    let cancelled = false;
+    setCandleStatus("loading");
+    setCandles([]);
+    fetchCandles(topAsset.id, bottomAsset.id, candleRange, rates)
+      .then((res) => {
+        if (cancelled) return;
+        setCandles(res.candles);
+        setCandleStatus(res.status);
+      })
+      .catch(() => {
+        if (!cancelled) setCandleStatus("error");
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expanded, candleOpen, candleRange, topAsset.id, bottomAsset.id, candleRetry]);
+
+  // Datos clave y técnicos: solo cuando la hoja está abierta.
+  useEffect(() => {
+    if (!expanded || !candleOpen) return;
+    let cancelled = false;
+    setCgData(undefined);
+    setTechCandles([]);
+    setShowTechDetail(false);
+    if (CRYPTO_IDS.has(topAsset.id)) {
+      fetchCoinGecko(topAsset.id)
+        .then((d) => {
+          if (!cancelled) setCgData(d);
+        })
+        .catch(() => {
+          if (!cancelled) setCgData(null);
+        });
+    } else {
+      setCgData(null);
+    }
+    // Velas diarias del par (1A) para indicadores: OHLC real de Coinbase
+    // en crypto, cierres de Frankfurter en divisas.
+    fetchCandles(topAsset.id, bottomAsset.id, "1A", rates)
+      .then((res) => {
+        if (!cancelled) setTechCandles(res.candles);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expanded, candleOpen, topAsset.id, bottomAsset.id]);
+
+  function toggleFavorite(id: string) {
+    setFavorites((prev) => {
+      if (prev.includes(id)) {
+        if (prev.length <= 2) return prev;
+        return prev.filter((f) => f !== id);
+      }
+      return [...prev, id];
+    });
+  }
+
+  const bottomValue = convert(rawAmount, topAsset.id, bottomAsset.id, rates);
+  const bottomDisplay =
+    rawAmount > 0
+      ? topAsset.id === bottomAsset.id
+        ? inputValue
+        : fmt(bottomValue, bottomAsset.id)
+      : "—";
+
+  const candleLast = candles.length > 0 ? candles[candles.length - 1] : null;
+  const candleFirst = candles.length > 0 ? candles[0] : null;
+  const candleChange =
+    candleLast && candleFirst && candleFirst.o !== 0
+      ? ((candleLast.c - candleFirst.o) / candleFirst.o) * 100
+      : null;
+  const candleHigh =
+    candles.length > 0 ? Math.max(...candles.map((c) => c.h)) : null;
+  const candleLow =
+    candles.length > 0 ? Math.min(...candles.map((c) => c.l)) : null;
+  // Cambio de hoy: última vela vs cierre anterior (diario) o apertura del
+  // día (1D, velas horarias). Cambio de todo el tiempo: primera vela de la
+  // serie completa vs última. Si no hay dato real, null → se muestra "—".
+  const todayPrev =
+    candleRange === "1D"
+      ? candles.length > 0
+        ? candles[0].o
+        : null
+      : candles.length > 1
+        ? candles[candles.length - 2].c
+        : null;
+  const todayChange =
+    candleLast && todayPrev !== null && todayPrev !== 0
+      ? ((candleLast.c - todayPrev) / todayPrev) * 100
+      : null;
+  const todayAbs =
+    candleLast && todayPrev !== null ? candleLast.c - todayPrev : null;
+  // Segunda línea: cambio del RANGO elegido, no siempre "todo el
+  // tiempo". El texto cambia con el rango, como en el video:
+  // Todo = todo el tiempo, 5A = últimos 5 años, 1A = año anterior,
+  // YTD = año hasta la fecha, 3M = últimos 3 meses, 1M = último mes,
+  // 1S = última semana, 1D = hoy. candleChange ya es el cambio de la
+  // serie del rango (primera apertura → último cierre), real.
+  const RANGE_LABEL: Record<CandleRange, string> = {
+    All: "all time",
+    "5A": "last 5 years",
+    "1A": "previous year",
+    YTD: "year to date",
+    "3M": "last 3 months",
+    "1M": "last month",
+    "1S": "last week",
+    "1D": "today",
+  };
+  const rangeAbs =
+    candleLast && candleFirst ? candleLast.c - candleFirst.o : null;
+
+  // Datos clave y técnicos calculados (todo real, "—" si no hay dato).
+  const tech = useMemo(() => computeTechnical(techCandles), [techCandles]);
+  const techAllRows = tech ? [...tech.oscillators, ...tech.movingAverages] : [];
+  const techScore = gaugeScore(techAllRows);
+  const techVerdict = verdictFromScore(techScore);
+  const lastVol =
+    techCandles.length > 0
+      ? techCandles[techCandles.length - 1].v
+      : undefined;
+  const last30Vols = techCandles
+    .slice(-30)
+    .map((c) => c.v)
+    .filter((v): v is number => typeof v === "number");
+  const avgVol30 =
+    last30Vols.length >= 30
+      ? last30Vols.reduce((a, b) => a + b, 0) / last30Vols.length
+      : null;
+  const cgCompact = (v: number | null | undefined) =>
+    v === undefined ? "…" : v === null ? "—" : fmtCompact(v);
+  const quoteUsd = usdPerUnitNow(bottomAsset.id, rates);
+  const athInQuote =
+    cgData && cgData.ath !== null && quoteUsd !== 0
+      ? cgData.ath / quoteUsd
+      : null;
+
+  function swap() {
+    const tmp = topAsset;
+    setTopAsset(bottomAsset);
+    setBottomAsset(tmp);
+  }
+
+  function handleInput(e: React.ChangeEvent<HTMLInputElement>) {
+    const raw = e.target.value.replace(/[^0-9.]/g, "");
+    if (!raw) {
+      setInputValue("");
+      return;
+    }
+    const num = parseFloat(raw);
+    if (!isNaN(num)) setInputValue(num.toLocaleString("es-MX"));
+  }
+
+  return (
+    <>
+      <GlobalStyles />
+      <div
+        style={{
+          background: "#050505",
+          minHeight: "100vh",
+          width: "100%",
+          display: "flex",
+          flexDirection: "column",
+          fontFamily: "monospace",
+          opacity: mounted ? 1 : 0,
+          transform: mounted ? "translateY(0)" : "translateY(16px)",
+          transition: "opacity 0.9s ease, transform 0.9s ease",
+          maxWidth: 480,
+          margin: "0 auto",
+        }}
+      >
+        {/* header */}
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            padding: "32px 20px 0",
+          }}
+        >
+          <span
+            style={{
+              fontFamily: "sans-serif",
+              fontWeight: 200,
+              fontSize: 18,
+              letterSpacing: "0.38em",
+              color: "rgba(255,255,255,0.75)",
+            }}
+          >
+            l e n s
+          </span>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 5,
+              marginTop: 5,
+            }}
+          >
+            <div
+              style={{
+                width: 5,
+                height: 5,
+                borderRadius: "50%",
+                background: live ? "#4ade80" : "#444",
+                animation: live ? "breathe 2.5s ease-in-out infinite" : "none",
+              }}
+            />
+            <span
+              style={{
+                fontSize: 7.5,
+                letterSpacing: "0.18em",
+                color: live
+                  ? "rgba(74,222,128,0.50)"
+                  : "rgba(255,255,255,0.15)",
+              }}
+            >
+              {live ? "LIVE" : "OFFLINE"}
+            </span>
+          </div>
+        </div>
+
+        <div
+          style={{
+            flex: 1,
+            display: "flex",
+            flexDirection: "column",
+            overflow: "hidden",
+          }}
+        >
+          {/* PRINCIPAL */}
+          {!expanded && (
+            <div
+              style={{
+                flex: 1,
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                justifyContent: "center",
+                padding: "0 28px",
+              }}
+            >
+              <div style={{ textAlign: "center", marginBottom: 8 }}>
+                <input
+                  value={inputValue}
+                  onChange={handleInput}
+                  placeholder="0"
+                  style={{
+                    fontSize: 58,
+                    fontFamily: "sans-serif",
+                    fontWeight: 200,
+                    color: inputValue ? "#fff" : "rgba(255,255,255,0.18)",
+                    letterSpacing: "-0.01em",
+                    lineHeight: 1,
+                    background: "none",
+                    border: "none",
+                    outline: "none",
+                    textAlign: "center",
+                    width: "100%",
+                    caretColor: "rgba(255,255,255,0.4)",
+                  }}
+                />
+                <div style={{ marginTop: 12 }}>
+                  <CurrencyPill
+                    asset={topAsset}
+                    onClick={() => setSelectingFor("top")}
+                  />
+                </div>
+                <div
+                  style={{
+                    marginTop: 6,
+                    fontSize: 8,
+                    letterSpacing: "0.18em",
+                    color: "rgba(255,255,255,0.15)",
+                  }}
+                >
+                  {topAsset.name.toUpperCase()}
+                </div>
+              </div>
+
+              <button
+                onClick={swap}
+                style={{
+                  width: 42,
+                  height: 42,
+                  borderRadius: "50%",
+                  background: "rgba(255,255,255,0.04)",
+                  border: "1px solid rgba(255,255,255,0.12)",
+                  cursor: "pointer",
+                  color: "rgba(255,255,255,0.55)",
+                  fontSize: 17,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  margin: "18px 0",
+                }}
+              >
+                ⇅
+              </button>
+
+              <div style={{ textAlign: "center", marginTop: 6 }}>
+                <div
+                  style={{
+                    fontSize: 44,
+                    fontFamily: "sans-serif",
+                    fontWeight: 200,
+                    color: "rgba(255,255,255,0.52)",
+                    letterSpacing: "-0.01em",
+                    lineHeight: 1,
+                  }}
+                >
+                  {bottomDisplay}
+                </div>
+                <div style={{ marginTop: 12 }}>
+                  <CurrencyPill
+                    asset={bottomAsset}
+                    onClick={() => setSelectingFor("bottom")}
+                  />
+                </div>
+                <div
+                  style={{
+                    marginTop: 6,
+                    fontSize: 8,
+                    letterSpacing: "0.18em",
+                    color: "rgba(255,255,255,0.15)",
+                  }}
+                >
+                  {bottomAsset.name.toUpperCase()}
+                </div>
+              </div>
+
+              <div
+                onClick={() => setExpanded(true)}
+                style={{
+                  marginTop: 36,
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  gap: 5,
+                  cursor: "pointer",
+                }}
+              >
+                <div
+                  style={{
+                    width: 28,
+                    height: 1,
+                    borderRadius: 1,
+                    background: "rgba(255,255,255,0.20)",
+                  }}
+                />
+                <span
+                  style={{
+                    fontSize: 7.5,
+                    letterSpacing: "0.18em",
+                    color: "rgba(255,255,255,0.18)",
+                    textTransform: "uppercase",
+                  }}
+                >
+                  relative tension
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* TENSIÓN */}
+          {expanded && (
+            <div
+              style={{
+                flex: 1,
+                display: "flex",
+                flexDirection: "column",
+                padding: "20px 16px 0",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  marginBottom: 14,
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 5,
+                    position: "relative",
+                  }}
+                >
+                  <div
+                    style={{
+                      width: "50%",
+                      height: 1.5,
+                      background: "rgba(200,200,200,0.70)",
+                      borderRadius: 1,
+                      margin: "0 auto -6.25px",
+                      display: "block",
+                      position: "relative",
+                      zIndex: 1,
+                    }}
+                  />
+                  <CurrencyPill
+                    asset={topAsset}
+                    onClick={() => setSelectingFor("top")}
+                  />
+                  {/* "reference" recargada sobre el borde inferior de la
+                      burbuja: a caballo del borde, fondo negro para que el
+                      borde se corte limpio detrás de la palabra. */}
+                  <span
+                    style={{
+                      position: "absolute",
+                      bottom: 0,
+                      left: "50%",
+                      transform: "translate(-50%, 50%)",
+                      background: "#050505",
+                      padding: "0 6px",
+                      fontSize: 7.5,
+                      letterSpacing: "0.12em",
+                      color: "rgba(220,220,220,0.40)",
+                      lineHeight: 1,
+                      whiteSpace: "nowrap",
+                      zIndex: 1,
+                    }}
+                  >
+                    reference
+                  </span>
+                </div>
+                <button
+                  onClick={swap}
+                  style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: "50%",
+                    background: "rgba(255,255,255,0.04)",
+                    border: "1px solid rgba(255,255,255,0.10)",
+                    cursor: "pointer",
+                    color: "rgba(255,255,255,0.40)",
+                    fontSize: 14,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  ⇅
+                </button>
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 5,
+                    alignItems: "flex-end",
+                    position: "relative",
+                  }}
+                >
+                  <div
+                    style={{
+                      width: "50%",
+                      height: 1.5,
+                      background: "rgba(30,100,160,0.80)",
+                      borderRadius: 1,
+                      margin: "0 auto -6.25px",
+                      display: "block",
+                      position: "relative",
+                      zIndex: 1,
+                    }}
+                  />
+                  <CurrencyPill
+                    asset={bottomAsset}
+                    onClick={() => setSelectingFor("bottom")}
+                  />
+                  {/* "comparison" recargada sobre el borde inferior de la
+                      burbuja, igual que "reference" en la izquierda. */}
+                  <span
+                    style={{
+                      position: "absolute",
+                      bottom: 0,
+                      left: "50%",
+                      transform: "translate(-50%, 50%)",
+                      background: "#050505",
+                      padding: "0 6px",
+                      fontSize: 7.5,
+                      letterSpacing: "0.12em",
+                      color: "rgba(30,100,160,0.60)",
+                      lineHeight: 1,
+                      whiteSpace: "nowrap",
+                      zIndex: 1,
+                    }}
+                  >
+                    comparison
+                  </span>
+                </div>
+              </div>
+
+{candleOpen && showTechDetail ? (
+                <div
+                  style={{
+                    flex: 1,
+                    minHeight: 0,
+                    display: "flex",
+                    flexDirection: "column",
+                    background: "#050505",
+                    borderTop: "1px solid rgba(255,255,255,0.08)",
+                    borderRadius: "20px 20px 0 0",
+                    overflow: "auto",
+                    margin: "0 -16px",
+                    animation:
+                      "candleSheet 0.32s cubic-bezier(0.4,0,0.2,1)",
+                  }}
+                >
+                  {/* X: cierra la vista y vuelve a la hoja de velas */}
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "flex-end",
+                      padding: "12px 16px 0",
+                      flex: "none",
+                    }}
+                  >
+                    <button
+                      onClick={() => setShowTechDetail(false)}
+                      aria-label="close technical data"
+                      style={{
+                        background: "none",
+                        border: "none",
+                        cursor: "pointer",
+                        color: "rgba(255,255,255,0.7)",
+                        fontSize: 18,
+                        lineHeight: 1,
+                        padding: 4,
+                      }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <div
+                    style={{
+                      textAlign: "center",
+                      fontFamily:
+                        "Inter, system-ui, -apple-system, sans-serif",
+                      fontWeight: 800,
+                      fontSize: 18,
+                      color: "#fff",
+                      letterSpacing: "-0.01em",
+                      padding: "4px 16px 0",
+                      flex: "none",
+                    }}
+                  >
+                    {topAsset.label}-{bottomAsset.label} technical data
+                  </div>
+                  {tech ? (
+                    <>
+                      <TechGaugeBlock
+                        title="Summary"
+                        rows={[...tech.oscillators, ...tech.movingAverages]}
+                      />
+                      <TechGaugeBlock title="Oscillators" rows={tech.oscillators} />
+                      <TechGaugeBlock
+                        title="Moving Averages"
+                        rows={tech.movingAverages}
+                      />
+                      <TechTable title="Oscillators" rows={tech.oscillators} />
+                      <TechTable
+                        title="Moving Averages"
+                        rows={tech.movingAverages}
+                      />
+                      {/* pivotes con el OHLC real del día anterior */}
+                      <div style={{ padding: "22px 16px 0" }}>
+                        <h3
+                          style={{
+                            fontFamily:
+                              "Inter, system-ui, -apple-system, sans-serif",
+                            fontWeight: 800,
+                            fontSize: 18,
+                            color: "#fff",
+                            letterSpacing: "-0.01em",
+                            marginBottom: 6,
+                          }}
+                        >
+                          Pivots
+                        </h3>
+                        {tech.pivots ? (
+                          <div
+                            style={{
+                              fontFamily:
+                                "Inter, system-ui, -apple-system, sans-serif",
+                              fontSize: 12,
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: "flex",
+                                padding: "8px 0",
+                                borderBottom:
+                                  "1px solid rgba(255,255,255,0.10)",
+                                color: "rgba(255,255,255,0.45)",
+                              }}
+                            >
+                              <span style={{ flex: 1 }}>Pivot</span>
+                              {["Classic", "Fibonacci", "Camarilla", "Wood"].map(
+                                (h) => (
+                                  <span
+                                    key={h}
+                                    style={{ width: 64, textAlign: "right" }}
+                                  >
+                                    {h}
+                                  </span>
+                                ),
+                              )}
+                            </div>
+                            {["R3", "R2", "R1", "P", "S1", "S2", "S3"].map(
+                              (label, i) => (
+                                <div
+                                  key={label}
+                                  style={{
+                                    display: "flex",
+                                    padding: "9px 0",
+                                    borderBottom:
+                                      "1px solid rgba(255,255,255,0.05)",
+                                    color: "rgba(255,255,255,0.9)",
+                                  }}
+                                >
+                                  <span style={{ flex: 1, fontWeight: 700 }}>
+                                    {label}
+                                  </span>
+                                  <span style={{ width: 64, textAlign: "right" }}>
+                                    {fmtPhoto(tech.pivots!.classic[i])}
+                                  </span>
+                                  <span style={{ width: 64, textAlign: "right" }}>
+                                    {fmtPhoto(tech.pivots!.fib[i])}
+                                  </span>
+                                  <span style={{ width: 64, textAlign: "right" }}>
+                                    {fmtPhoto(tech.pivots!.camarilla[i])}
+                                  </span>
+                                  <span style={{ width: 64, textAlign: "right" }}>
+                                    {fmtPhoto(tech.pivots!.wood[i])}
+                                  </span>
+                                </div>
+                              ),
+                            )}
+                          </div>
+                        ) : (
+                          <div
+                            style={{
+                              fontSize: 12,
+                              color: "rgba(255,255,255,0.35)",
+                              padding: "8px 0",
+                            }}
+                          >
+                            —
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <div
+                      style={{
+                        padding: "32px 0",
+                        textAlign: "center",
+                        fontSize: 12,
+                        color: "rgba(255,255,255,0.35)",
+                      }}
+                    >
+                      loading…
+                    </div>
+                  )}
+                  {/* exención de responsabilidad, como en el video */}
+                  <div
+                    style={{
+                      padding: "24px 16px 48px",
+                      flex: "none",
+                    }}
+                  >
+                    <h3
+                      style={{
+                        fontFamily:
+                          "Inter, system-ui, -apple-system, sans-serif",
+                        fontWeight: 800,
+                        fontSize: 16,
+                        color: "rgba(255,255,255,0.6)",
+                        marginBottom: 8,
+                      }}
+                    >
+                      Disclaimer
+                    </h3>
+                    <p
+                      style={{
+                        fontFamily:
+                          "Inter, system-ui, -apple-system, sans-serif",
+                        fontSize: 13,
+                        lineHeight: 1.6,
+                        color: "rgba(255,255,255,0.55)",
+                      }}
+                    >
+                      This content does not constitute investment advice and
+                      does not take into account your personal circumstances.
+                      It should not be interpreted as a recommendation to buy,
+                      sell or hold any asset. Please do your own research.
+                    </p>
+                  </div>
+                </div>
+              ) : candleOpen ? (
+                <div
+                  style={{
+                    flex: 1,
+                    minHeight: 0,
+                    display: "flex",
+                    flexDirection: "column",
+                    background: "#050505",
+                    borderTop: "1px solid rgba(255,255,255,0.08)",
+                    borderRadius: "20px 20px 0 0",
+                    overflow: "auto",
+                    margin: "0 -16px",
+                    animation:
+                      "candleSheet 0.32s cubic-bezier(0.4,0,0.2,1)",
+                  }}
+                >
+                  {/* handle: baja la hoja y vuelve Lens normal */}
+                  <button
+                    onClick={() => {
+                      setCandleOpen(false);
+                      setShowTechDetail(false);
+                    }}
+                    aria-label="cerrar velas"
+                    style={{
+                      background: "none",
+                      border: "none",
+                      cursor: "pointer",
+                      padding: "10px 0 2px",
+                      display: "flex",
+                      justifyContent: "center",
+                      flex: "none",
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: 40,
+                        height: 4,
+                        borderRadius: 2,
+                        background: "rgba(255,255,255,0.25)",
+                        display: "block",
+                      }}
+                    />
+                  </button>
+                  {/* encabezado: par centrado, solo texto blanco bold sobre
+                      el mismo negro de la hoja, sin rectángulo ni píldora
+                      detrás (el cuadrado gris de la foto era un overlay del
+                      ejemplo, no parte del diseño). */}
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "center",
+                      padding: "8px 16px 0",
+                      flex: "none",
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontFamily:
+                          "Inter, system-ui, -apple-system, sans-serif",
+                        fontWeight: 800,
+                        fontSize: 28,
+                        color: "#fff",
+                        letterSpacing: "-0.01em",
+                      }}
+                    >
+                      {topAsset.label}-{bottomAsset.label}
+                    </span>
+                  </div>
+                  {/* precio + cambios */}
+                  {candleStatus === "ok" && candleLast ? (
+                    <div
+                      style={{
+                        padding: "6px 16px 0",
+                        flex: "none",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 12,
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "baseline",
+                          gap: 6,
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontFamily:
+                              "Inter, system-ui, -apple-system, sans-serif",
+                            fontWeight: 800,
+                            fontSize: 40,
+                            color: "#fff",
+                            lineHeight: 1.1,
+                            letterSpacing: "-0.01em",
+                          }}
+                        >
+                          {fmtPhoto(candleLast.c)}
+                        </span>
+                        <span
+                          style={{
+                            fontFamily:
+                              "Inter, system-ui, -apple-system, sans-serif",
+                            fontWeight: 700,
+                            fontSize: 11,
+                            color: "rgba(255,255,255,0.45)",
+                          }}
+                        >
+                          {bottomAsset.label}
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          fontFamily:
+                            "Inter, system-ui, -apple-system, sans-serif",
+                          fontWeight: 700,
+                          fontSize: 14,
+                          marginTop: 4,
+                          color:
+                            todayChange === null
+                              ? "rgba(255,255,255,0.35)"
+                              : todayChange >= 0
+                                ? "#26a69a"
+                                : "#ef5350",
+                        }}
+                      >
+                        {todayChange === null || todayAbs === null
+                          ? "— today"
+                          : `${todayAbs >= 0 ? "+" : ""}${fmtPhoto(todayAbs)} ${todayChange >= 0 ? "+" : ""}${todayChange.toFixed(2).replace(".", ",")}% today`}
+                      </div>
+                      <div
+                        style={{
+                          fontFamily:
+                            "Inter, system-ui, -apple-system, sans-serif",
+                          fontWeight: 700,
+                          fontSize: 14,
+                          marginTop: 2,
+                          color:
+                            candleChange === null
+                              ? "rgba(255,255,255,0.35)"
+                              : candleChange >= 0
+                                ? "#26a69a"
+                                : "#ef5350",
+                        }}
+                      >
+                        {candleChange === null || rangeAbs === null
+                          ? `— ${RANGE_LABEL[candleRange]}`
+                          : `${rangeAbs >= 0 ? "+" : ""}${fmtPhoto(rangeAbs)} ${candleChange >= 0 ? "+" : ""}${candleChange.toFixed(2).replace(".", ",")}% ${RANGE_LABEL[candleRange]}`}
+                      </div>
+                      </div>
+                      {/* botón píldora de gráfica, a la derecha del precio
+                          como en la foto (visual por ahora, sin función). */}
+                      <button
+                        aria-label="chart"
+                        style={{
+                          background: "rgba(255,255,255,0.05)",
+                          border: "1px solid rgba(255,255,255,0.10)",
+                          borderRadius: 16,
+                          cursor: "pointer",
+                          color: "rgba(255,255,255,0.55)",
+                          fontSize: 12,
+                          padding: "6px 12px",
+                          lineHeight: 1,
+                          flex: "none",
+                        }}
+                      >
+                        {/* Ícono de gráfica tal cual en la foto: línea en
+                            zigzag subiendo, sobre un área de puntos. */}
+                        <svg
+                          width="22"
+                          height="18"
+                          viewBox="0 0 24 20"
+                          fill="none"
+                          style={{ display: "block" }}
+                          aria-hidden="true"
+                        >
+                          <defs>
+                            <pattern
+                              id="lensChartDots"
+                              width="3"
+                              height="3"
+                              patternUnits="userSpaceOnUse"
+                            >
+                              <circle
+                                cx="1.5"
+                                cy="1.5"
+                                r="0.7"
+                                fill="currentColor"
+                              />
+                            </pattern>
+                          </defs>
+                          <path
+                            d="M1 12 L6 6 L10 10 L15 4 L23 8 L23 19 L1 19 Z"
+                            fill="url(#lensChartDots)"
+                          />
+                          <polyline
+                            points="1,12 6,6 10,10 15,4 23,8"
+                            stroke="currentColor"
+                            strokeWidth="1.8"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      </button>
+                    </div>
+                  ) : (
+                    <div
+                      style={{
+                        padding: "14px 16px 0",
+                        fontSize: 12,
+                        color: "rgba(255,255,255,0.35)",
+                        flex: "none",
+                      }}
+                    >
+                      {candleStatus === "loading"
+                        ? "loading history…"
+                        : candleStatus === "error"
+                          ? "no history"
+                          : "no history for this asset"}
+                    </div>
+                  )}
+                  {/* gráfica de velas: alto fijo para que la hoja pueda
+                      hacer scroll con la sección de datos clave debajo. */}
+                  <div
+                    style={{
+                      flex: "none",
+                      height: 320,
+                      padding: "12px 8px 0 0",
+                    }}
+                  >
+                    {candleStatus === "ok" ? (
+                      <CandleChart candles={candles} />
+                    ) : (
+                      <div
+                        style={{
+                          height: "100%",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          textAlign: "center",
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontSize: 9,
+                            letterSpacing: "0.1em",
+                            color: "rgba(255,255,255,0.35)",
+                          }}
+                        >
+                          {candleStatus === "loading"
+                            ? "loading history…"
+                            : candleStatus === "error"
+                              ? "no history"
+                              : "no history for this asset"}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  {candleStatus === "error" && (
+                    <div style={{ textAlign: "center", flex: "none" }}>
+                      <button
+                        onClick={() => setCandleRetry((n) => n + 1)}
+                        style={{
+                          background: "none",
+                          border: "none",
+                          cursor: "pointer",
+                          color: "rgba(255,255,255,0.55)",
+                          fontFamily:
+                            "Inter, system-ui, -apple-system, sans-serif",
+                          fontWeight: 700,
+                          fontSize: 11,
+                          letterSpacing: "0.02em",
+                        }}
+                      >
+                        retry
+                      </button>
+                    </div>
+                  )}
+                  {/* alarma sola, abajo a la derecha sobre los rangos,
+                      con el hueco negro entre la gráfica y ella como en
+                      la foto (visual por ahora, sin función). El botón
+                      de gráfica subió a la derecha del precio. */}
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "flex-end",
+                      padding: "44px 16px 0",
+                      flex: "none",
+                    }}
+                  >
+                    <button
+                      aria-label="alarm"
+                      style={{
+                        background: "rgba(255,255,255,0.05)",
+                        border: "1px solid rgba(255,255,255,0.10)",
+                        borderRadius: 16,
+                        cursor: "pointer",
+                        color: "rgba(255,255,255,0.55)",
+                        fontSize: 14,
+                        padding: "6px 12px",
+                        lineHeight: 1,
+                      }}
+                    >
+                      {/* Ícono de alarma tal cual en la foto: reloj
+                          despertador con sus dos campanas, manecillas
+                          en L y el signo + abajo a la derecha. */}
+                      <svg
+                        width="20"
+                        height="20"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        style={{ display: "block" }}
+                        aria-hidden="true"
+                      >
+                        <line x1="4.5" y1="4.5" x2="7" y2="7" />
+                        <line x1="19.5" y1="4.5" x2="17" y2="7" />
+                        <path d="M12 6 A7 7 0 1 0 18.2 16.5" />
+                        <path d="M12 13 V9.5 H15" />
+                        <line x1="18" y1="15.5" x2="18" y2="20.5" />
+                        <line x1="15.5" y1="18" x2="20.5" y2="18" />
+                      </svg>
+                    </button>
+                  </div>
+                  {/* rangos */}
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      padding: "10px 16px 18px",
+                      gap: 4,
+                      flex: "none",
+                    }}
+                  >
+                    <div style={{ display: "flex", gap: 2, flexWrap: "wrap" }}>
+                      {(
+                        [
+                          "1D",
+                          "1S",
+                          "1M",
+                          "3M",
+                          "YTD",
+                          "1A",
+                          "5A",
+                          "All",
+                        ] as CandleRange[]
+                      ).map((r) => (
+                        <button
+                          key={r}
+                          onClick={() => setCandleRange(r)}
+                          style={{
+                            background:
+                              candleRange === r
+                                ? "rgba(255,255,255,0.14)"
+                                : "transparent",
+                            border: "none",
+                            borderRadius: 8,
+                            cursor: "pointer",
+                            color:
+                              candleRange === r
+                                ? "rgba(255,255,255,0.95)"
+                                : "rgba(255,255,255,0.45)",
+                            fontFamily:
+                              "Inter, system-ui, -apple-system, sans-serif",
+                            fontWeight: 700,
+                            fontSize: 12,
+                            letterSpacing: 0,
+                            padding: "5px 8px",
+                          }}
+                        >
+                          {r}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {/* datos clave: filas reales (CoinGecko + volumen real
+                      de las velas de Coinbase). Open Interest y
+                      Liquidations quedan en "—": no hay fuente gratuita
+                      fiable sin key, nunca se inventa un número. */}
+                  <div
+                    style={{
+                      flex: "none",
+                      borderTop:
+                        "1px solid rgba(255,255,255,0.08)",
+                      padding: "20px 16px 12px",
+                    }}
+                  >
+                    <h2
+                      style={{
+                        fontFamily:
+                          "Inter, system-ui, -apple-system, sans-serif",
+                        fontWeight: 800,
+                        fontSize: 20,
+                        color: "#fff",
+                        letterSpacing: "-0.01em",
+                        marginBottom: 4,
+                      }}
+                    >
+                      Key Statistics
+                    </h2>
+                    <StatRow
+                      label="Volume"
+                      value={
+                        lastVol === undefined ? "—" : fmtCompact(lastVol)
+                      }
+                    />
+                    <StatRow
+                      label="Average Volume (30D)"
+                      value={avgVol30 === null ? "—" : fmtCompact(avgVol30)}
+                    />
+                    <StatRow
+                      label="Market Cap"
+                      value={cgCompact(cgData?.market_cap)}
+                      suffix={cgData?.market_cap != null ? "USD" : undefined}
+                    />
+                    <StatRow
+                      label="Fully Diluted Market Cap"
+                      value={cgCompact(cgData?.fully_diluted_valuation)}
+                      suffix={
+                        cgData?.fully_diluted_valuation != null
+                          ? "USD"
+                          : undefined
+                      }
+                    />
+                    <StatRow
+                      label="24h Trading Volume"
+                      value={cgCompact(cgData?.total_volume)}
+                      suffix={cgData?.total_volume != null ? "USD" : undefined}
+                    />
+                    <StatRow
+                      label="All-Time High"
+                      value={athInQuote === null ? "—" : fmtPhoto(athInQuote)}
+                      suffix={athInQuote === null ? undefined : bottomAsset.label}
+                    />
+                    <StatRow
+                      label="Circulating Supply"
+                      value={cgCompact(cgData?.circulating_supply)}
+                    />
+                    <StatRow
+                      label="Total Supply"
+                      value={cgCompact(cgData?.total_supply)}
+                    />
+                    <StatRow label="Open Interest" value="—" />
+                    <StatRow label="24h Liquidations" value="—" />
+                  </div>
+                  {/* datos técnicos: velocímetro resumen como en el video. */}
+                  <div
+                    style={{
+                      flex: "none",
+                      borderTop:
+                        "1px solid rgba(255,255,255,0.08)",
+                      padding: "20px 16px 8px",
+                    }}
+                  >
+                    <h2
+                      style={{
+                        fontFamily:
+                          "Inter, system-ui, -apple-system, sans-serif",
+                        fontWeight: 800,
+                        fontSize: 20,
+                        color: "#fff",
+                        letterSpacing: "-0.01em",
+                      }}
+                    >
+                      Technical Data
+                    </h2>
+                    {tech ? (
+                      <div
+                        style={{
+                          position: "relative",
+                          paddingTop: 10,
+                          marginTop: 4,
+                        }}
+                      >
+                        <Gauge score={techScore} size={220} />
+                        <span
+                          style={{
+                            position: "absolute",
+                            left: 0,
+                            top: 96,
+                            fontFamily:
+                              "Inter, system-ui, -apple-system, sans-serif",
+                            fontWeight: 700,
+                            fontSize: 12,
+                            color: "#ef5350",
+                          }}
+                        >
+                          Strong Sell
+                        </span>
+                        <span
+                          style={{
+                            position: "absolute",
+                            left: 34,
+                            top: 44,
+                            fontFamily:
+                              "Inter, system-ui, -apple-system, sans-serif",
+                            fontWeight: 600,
+                            fontSize: 12,
+                            color: "rgba(255,255,255,0.5)",
+                          }}
+                        >
+                          Sell
+                        </span>
+                        <span
+                          style={{
+                            position: "absolute",
+                            left: "50%",
+                            top: 8,
+                            transform: "translateX(-50%)",
+                            fontFamily:
+                              "Inter, system-ui, -apple-system, sans-serif",
+                            fontWeight: 600,
+                            fontSize: 12,
+                            color: "rgba(255,255,255,0.5)",
+                          }}
+                        >
+                          Neutral
+                        </span>
+                        <span
+                          style={{
+                            position: "absolute",
+                            right: 34,
+                            top: 44,
+                            fontFamily:
+                              "Inter, system-ui, -apple-system, sans-serif",
+                            fontWeight: 600,
+                            fontSize: 12,
+                            color: "rgba(255,255,255,0.5)",
+                          }}
+                        >
+                          Buy
+                        </span>
+                        <span
+                          style={{
+                            position: "absolute",
+                            right: 0,
+                            top: 96,
+                            fontFamily:
+                              "Inter, system-ui, -apple-system, sans-serif",
+                            fontWeight: 700,
+                            fontSize: 12,
+                            color: "rgba(255,255,255,0.5)",
+                            textAlign: "right",
+                          }}
+                        >
+                          Strong
+                          <br />
+                          Buy
+                        </span>
+                        <div
+                          style={{
+                            textAlign: "center",
+                            fontFamily:
+                              "Inter, system-ui, -apple-system, sans-serif",
+                            fontWeight: 800,
+                            fontSize: 20,
+                            color: techVerdict.color,
+                            marginTop: 2,
+                          }}
+                        >
+                          {techVerdict.label}
+                        </div>
+                      </div>
+                    ) : (
+                      <div
+                        style={{
+                          padding: "24px 0",
+                          textAlign: "center",
+                          fontSize: 12,
+                          color: "rgba(255,255,255,0.35)",
+                        }}
+                      >
+                        loading…
+                      </div>
+                    )}
+                    <div style={{ textAlign: "center", padding: "14px 0 8px" }}>
+                      <button
+                        onClick={() => setShowTechDetail(true)}
+                        style={{
+                          background: "none",
+                          border: "none",
+                          cursor: "pointer",
+                          color: "rgba(255,255,255,0.9)",
+                          fontFamily:
+                            "Inter, system-ui, -apple-system, sans-serif",
+                          fontWeight: 800,
+                          fontSize: 15,
+                        }}
+                      >
+                        More technical data <span style={{ color: "rgba(255,255,255,0.55)" }}>›</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div
+                    style={{
+                      height: "180px",
+                      flex: "none",
+                      position: "relative",
+                      borderRadius: 10,
+                      overflow: "hidden",
+                      background: "rgba(255,255,255,0.005)",
+                      border: "1px solid rgba(255,255,255,0.025)",
+                      marginBottom: 8,
+                    }}
+                  >
+                    <TensionChart
+                      topId={topAsset.id}
+                      bottomId={bottomAsset.id}
+                      rates={rates}
+                      onOpenCandles={() => setCandleOpen(true)}
+                    />
+                  </div>
+
+              <div style={{ textAlign: "center", marginBottom: 6 }}>
+                <span
+                  style={{
+                    fontSize: 7,
+                    letterSpacing: "0.12em",
+                    color: "rgba(255,255,255,0.12)",
+                    textTransform: "uppercase",
+                  }}
+                >
+                  asset value relation
+                </span>
+              </div>
+
+              <div
+                style={{
+                  height: "180px",
+                  flex: "none",
+                  borderRadius: 10,
+                  overflow: "hidden",
+                  background: "rgba(255,255,255,0.005)",
+                  border: "1px solid rgba(255,255,255,0.025)",
+                  marginBottom: 8,
+                }}
+              >
+                <RelativeStrengthChart
+                  topId={topAsset.id}
+                  bottomId={bottomAsset.id}
+                  rates={rates}
+                />
+              </div>
+
+              <div style={{ textAlign: "center", marginBottom: 6 }}>
+                <span
+                  style={{
+                    fontSize: 7,
+                    letterSpacing: "0.12em",
+                    color: "rgba(255,255,255,0.12)",
+                    textTransform: "uppercase",
+                  }}
+                >
+                  {topAsset.id === bottomAsset.id
+                    ? "pair synchronization"
+                    : "relative tension"}
+                </span>
+              </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* favorites bar */}
+        <div
+          style={{
+            padding: "8px 10px 6px",
+            borderTop: "1px solid rgba(255,255,255,0.035)",
+            display: expanded && candleOpen ? "none" : "block",
+          }}
+        >
+          <FavoritesBar
+            favorites={favorites}
+            selected={bottomAsset.id}
+            onSelect={(id) => setBottomAsset(getAsset(id))}
+            onOpenCatalog={() => setShowCatalog(true)}
+          />
+        </div>
+
+        {/* tabs */}
+        <div
+          style={{
+            display: expanded && candleOpen ? "none" : "flex",
+            justifyContent: "center",
+            alignItems: "center",
+            gap: 32,
+            padding: "10px 0 24px",
+          }}
+        >
+          {["MAIN", "TENSION"].map((label, i) => {
+            const active = i === 0 ? !expanded : expanded;
+            return (
+              <button
+                key={label}
+                onClick={() => {
+                  setExpanded(i === 1);
+                  if (i === 0) setCandleOpen(false);
+                }}
+                style={{
+                  background: "none",
+                  border: "none",
+                  cursor: "pointer",
+                  color: active
+                    ? "rgba(255,255,255,0.50)"
+                    : "rgba(255,255,255,0.15)",
+                  fontFamily: "monospace",
+                  fontSize: 8.5,
+                  letterSpacing: "0.16em",
+                  borderBottom: active
+                    ? "1px solid rgba(255,255,255,0.30)"
+                    : "1px solid transparent",
+                  paddingBottom: 3,
+                }}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* catalog sheet */}
+      {showCatalog && (
+        <CatalogSheet
+          favorites={favorites}
+          onToggle={toggleFavorite}
+          onClose={() => setShowCatalog(false)}
+        />
+      )}
+
+      {/* currency selector */}
+      {selectingFor && (
+        <CurrencySelector
+          which={selectingFor}
+          favorites={favorites}
+          onSelect={(a) => {
+            if (selectingFor === "top") setTopAsset(a);
+            else setBottomAsset(a);
+            setSelectingFor(null);
+          }}
+          onCancel={() => setSelectingFor(null)}
+        />
+      )}
+    </>
+  );
+}
+
+function GlobalStyles() {
+  return (
+    <style
+      dangerouslySetInnerHTML={{
+        __html: `
+      *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body { background: #050505; height: 100%; }
+      input::placeholder { color: rgba(255,255,255,0.18); }
+      @keyframes breathe { 0%,100% { opacity: 0.45; } 50% { opacity: 1; } }
+      @keyframes slideUp { from { transform: translate(-50%, 100%); } to { transform: translate(-50%, 0); } }
+      @keyframes candleExpand { from { transform: translateY(24px); opacity: 0.4; } to { transform: translateY(0); opacity: 1; } }
+      @keyframes candleSheet { from { transform: translateY(100%); } to { transform: translateY(0); } }
+      ::-webkit-scrollbar { width: 0; }
+    `,
+      }}
+    />
+  );
+}
